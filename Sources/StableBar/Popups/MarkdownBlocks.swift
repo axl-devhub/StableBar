@@ -128,7 +128,7 @@ struct MarkdownBlocks: View {
                 case let .heading(text):
                     Self.inline(text).fontWeight(.semibold)
                 case let .blockquote(text):
-                    Self.inline(text)
+                    MarkdownBlocks(markdown: text)
                         .padding(.leading, 10)
                         .overlay(alignment: .leading) {
                             Rectangle().fill(.foreground.opacity(0.3)).frame(width: 2)
