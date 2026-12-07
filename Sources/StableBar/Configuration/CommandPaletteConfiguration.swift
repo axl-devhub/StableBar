@@ -50,32 +50,36 @@ struct CommandPaletteConfiguration: Decodable, Equatable, Sendable {
 /// the person's own rules, which come first.
 struct ContextualHUDConfiguration: Decodable, Equatable, Sendable {
     enum Preset: String, CaseIterable, Decodable, Sendable {
-        /// Call apps: what the camera and microphone do, a mute, the camera mirror and a replay.
+        /// Call apps: what the camera and microphone do, a mute, the camera mirror, the meeting's countdown and a replay.
         case call
-        /// Browsers: the tab's sound, its volume and its boost.
+        /// Browsers: the tab's sound, its volume and its boost, a clean copy of its address and Picture in Picture.
         case browser
-        /// Editors and developer tools: the palette and the docked apps.
+        /// Editors, terminals and developer tools: the branch and CI of the project in front, the palette and the
+        /// docked apps.
         case editor
 
         var rule: ContextualHUDRule {
             switch self {
             case .call:
                 ContextualHUDRule(id: "call", title: "Call", apps: DuckingRule.callApps,
-                                  items: [.builtIn(.privacy), .builtIn(.micMute), .builtIn(.cameraMirror), .builtIn(.replay)])
+                                  items: [.builtIn(.privacy), .builtIn(.micMute), .builtIn(.cameraMirror),
+                                          .builtIn(.meeting), .builtIn(.replay)])
             case .browser:
                 ContextualHUDRule(id: "browser", title: "Browser",
                                   apps: ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
                                          "org.mozilla.firefox", "com.microsoft.edgemac", "company.thebrowser.Browser", "company.thebrowser.dia",
                                          "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "app.zen-browser.zen",
-                                         "com.kagi.kagimacOS", "org.chromium.Chromium"],
-                                  items: [.builtIn(.appMute), .builtIn(.appVolume), .builtIn(.appBoost)])
+                                         "com.kagi.kagimacOS", "org.chromium.Chromium", "com.ardia.browser"],
+                                  items: [.builtIn(.appMute), .builtIn(.appVolume), .builtIn(.appBoost), .builtIn(.cleanURL), .builtIn(.pip)])
             case .editor:
                 ContextualHUDRule(id: "editor", title: "Editor",
                                   apps: ["com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.apple.dt.Xcode", "dev.zed.Zed",
                                          "com.todesktop.230313mzl4w4u92", "com.sublimetext.4", "com.jetbrains.*", "com.google.android.studio",
-                                         "com.panic.Nova", "com.exafunction.windsurf"],
+                                         "com.panic.Nova", "com.exafunction.windsurf", "com.apple.Terminal", "com.googlecode.iterm2",
+                                         "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "com.github.wez.wezterm", "net.kovidgoyal.kitty",
+                                         "org.alacritty", "com.superlogical.rex"],
                                   categories: ["developer-tools"],
-                                  items: [.builtIn(.palette), .builtIn(.tuckDocked)])
+                                  items: [.builtIn(.git), .builtIn(.ci), .builtIn(.palette), .builtIn(.tuckDocked)])
             }
         }
     }
@@ -181,6 +185,16 @@ enum ContextualHUDItem: Decodable, Equatable, Sendable {
         case palette
         /// Tucks every docked app away.
         case tuckDocked
+        /// The branch of the project in the front window and how many files changed.
+        case git
+        /// Whether GitHub Actions pass on the project's current commit.
+        case ci
+        /// Copies the front tab's address without its tracking parameters.
+        case cleanURL
+        /// Puts the front tab's video in Picture in Picture.
+        case pip
+        /// The time to the next meeting, or left in the current one.
+        case meeting
     }
 
     case builtIn(BuiltIn)
