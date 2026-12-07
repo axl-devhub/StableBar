@@ -12,11 +12,15 @@ final class ContextualHUD {
     /// The app the strip is for.
     private(set) var frontApp: NSRunningApplication?
     private(set) var microphoneInUse = false
+    /// Whether the last read, since the monitor started, saw another app recording. Only this opens the microphone for
+    /// the meter, while `microphoneInUse` keeps what an earlier read saw for the indicator.
+    @ObservationIgnored private var recordingSeen = false
     private(set) var cameraInUse = false
     private(set) var inputMuted = false
     /// The branch and CI of the project in the front window, for `git` and `ci`.
     let project = HUDProject()
     let meeting = HUDMeeting()
+    let microphoneLevel = HUDMicrophone()
     @ObservationIgnored weak var store: BarStore?
     @ObservationIgnored private var activation: NSObjectProtocol?
     @ObservationIgnored private var settleTimer: Task<Void, Never>?
@@ -82,7 +86,7 @@ final class ContextualHUD {
                     perform(machine.handle(.settled(timer)))
                 }
             case .show, .hide:
-                watchPrivacy(strip?.items.contains { [.builtIn(.privacy), .builtIn(.onAir), .builtIn(.micMute)].contains($0) } == true)
+                watchPrivacy(strip?.items.contains { [.builtIn(.privacy), .builtIn(.onAir), .builtIn(.micMute), .builtIn(.micLevel)].contains($0) } == true)
                 followStrip()
                 store?.barPresentation.updatePresentations()
             }
@@ -95,6 +99,7 @@ final class ContextualHUD {
             camera?.stop()
             microphone = nil
             camera = nil
+            recordingSeen = false
             return
         }
         // A monitor is kept only once it started, so one that couldn't is tried again the next time a strip shows.
@@ -117,28 +122,37 @@ final class ContextualHUD {
 
     /// A read that fails keeps what the last one found, rather than showing a device off that may be on.
     private func readPrivacy() {
-        if let fields = (try? microphone?.read())?.fields {
+        let fields = (try? microphone?.read())?.fields
+        if let fields {
             let inUse = fields["inUse"] == "true", muted = fields["muted"] == "true"
             if inUse != microphoneInUse { microphoneInUse = inUse }
             if muted != inputMuted { inputMuted = muted }
         }
+        if (fields?["inUse"] == "true") != recordingSeen {
+            recordingSeen.toggle()
+            followStrip()
+        }
         if let camera = try? camera?.inUse(), camera != cameraInUse { cameraInUse = camera }
     }
 
-    /// Starts what the strip's buttons show, for the app in front, and stops the rest.
+    /// Starts what the strip's buttons show, for the app in front, and stops the rest. The microphone meter listens only
+    /// while another app records.
     private func followStrip() {
         let items = strip?.items ?? []
         func has(_ item: ContextualHUDItem.BuiltIn) -> Bool { items.contains(.builtIn(item)) }
         project.watch(pid: has(.git) || has(.ci) ? frontApp?.processIdentifier : nil, ci: has(.ci))
         meeting.watch(has(.meeting))
+        microphoneLevel.watch(has(.micLevel) && recordingSeen)
     }
 
-    /// Whether a button has something to show now: a branch for `git`, a run for `ci`, or a meeting for `meeting`.
+    /// Whether a button has something to show now: a branch for `git`, a run for `ci`, a meeting for `meeting`, and a
+    /// call for `micLevel`.
     func shows(_ item: ContextualHUDItem) -> Bool {
         switch item {
         case .builtIn(.git): project.git != nil
         case .builtIn(.ci): project.ci != nil
         case .builtIn(.meeting): meeting.meeting != nil
+        case .builtIn(.micLevel): microphoneLevel.listening
         default: true
         }
     }
@@ -155,7 +169,7 @@ final class ContextualHUD {
         guard runsButtons else { return }
         let mixer = AudioMixer.shared
         switch item {
-        case .builtIn(.privacy), .builtIn(.onAir): break
+        case .builtIn(.privacy), .builtIn(.onAir), .builtIn(.micLevel): break
         case .builtIn(.git):
             guard let branch = project.git?.branch else { return }
             guard GitStatus.isPlainName(branch) else {
@@ -271,6 +285,7 @@ final class ContextualHUD {
             return ("waveform.badge.minus", ducking ? "Stop Ducking" : "Duck Other Sounds", nil, ducking)
         case .builtIn(.palette): return ("command", "Command Palette", nil, false)
         case .builtIn(.tuckDocked): return ("dock.arrow.down.rectangle", "Tuck Docked Apps", nil, false)
+        case .builtIn(.micLevel): return (inputMuted ? "mic.slash" : "mic", inputMuted ? "Microphone muted" : "Microphone level", nil, microphoneLevel.listening)
         case .builtIn(.git):
             guard let git = project.git else { return ("arrow.triangle.branch", "No git repository", nil, false) }
             let changes = git.changes == 1 ? "1 file changed" : "\(git.changes) files changed"
@@ -352,9 +367,10 @@ private struct ContextualHUDButton: View {
         let look = hud.look(of: item)
         let isPrivacy = item == .builtIn(.privacy)
         let isOnAir = item == .builtIn(.onAir)
+        let isMeter = item == .builtIn(.micLevel)
         let ci = item == .builtIn(.ci) ? hud.project.ci?.state : nil
         let changes = item == .builtIn(.git) ? hud.project.git?.changes ?? 0 : 0
-        let interactive = !isPrivacy && !isOnAir && (item != .builtIn(.meeting) || hud.meeting.meeting?.link != nil)
+        let interactive = !isPrivacy && !isOnAir && !isMeter && (item != .builtIn(.meeting) || hud.meeting.meeting?.link != nil)
         let color: Color = if isPrivacy && look.lit {
             hud.cameraInUse ? .green : .orange
         } else if isOnAir && look.lit {
@@ -386,6 +402,9 @@ private struct ContextualHUDButton: View {
                             }
                         }
                         .onDisappear { pulsing = false }
+                } else if isMeter {
+                    MicrophoneLevelMeter(level: hud.microphoneLevel.level, muted: hud.inputMuted, height: appearance.iconSize,
+                                         color: appearance.foreground, reduceMotion: reduceMotion)
                 } else {
                     Image(systemName: look.symbol)
                         .font(.system(size: appearance.iconSize))
@@ -425,5 +444,34 @@ private struct ContextualHUDButton: View {
         .onHover { hovered = $0 }
         .help(look.title)
         .accessibilityLabel(look.title)
+        .accessibilityValue(isMeter && !hud.inputMuted ? "\(MicrophoneLevelMeter.lit(hud.microphoneLevel.level)) of 5 bars" : "")
+    }
+}
+
+/// The microphone's level as five bars rising with it, all dimmed while it's muted.
+struct MicrophoneLevelMeter: View {
+    let level: Double
+    let muted: Bool
+    let height: CGFloat
+    let color: Color
+    let reduceMotion: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 1.5) {
+            ForEach(0..<5, id: \.self) { bar in
+                let lit = !muted && bar < Self.lit(level)
+                Capsule()
+                    .fill(lit ? (bar == 4 ? Color.orange : Color.green) : color.opacity(0.22))
+                    .frame(width: 2.5, height: height * (0.4 + 0.15 * Double(bar)))
+            }
+        }
+        .frame(height: height)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: level)
+        .accessibilityHidden(true)
+    }
+
+    /// How many bars `level` lights.
+    nonisolated static func lit(_ level: Double) -> Int {
+        (0..<5).filter { level >= Double($0) * 0.2 + 0.04 }.count
     }
 }
