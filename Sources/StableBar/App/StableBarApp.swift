@@ -346,6 +346,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ContextualHUD.shared.store = store
             ContextualHUD.shared.configure(store.configuration?.contextualHUD ?? ContextualHUDConfiguration(),
                                            active: store.configuration?.widgets.contains { $0.enabled && $0.content == .contextualHUD } == true)
+            Autopilot.shared.store = store
+            Autopilot.shared.configure(store.configuration?.autopilot ?? AutopilotConfiguration(),
+                                       audio: store.configuration?.audio ?? AudioConfiguration())
         }
         store.onWindowRequest = { [weak self] request in
             switch request {
@@ -699,6 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.configurationStore.flushCustomization()
         DropShelfStore.shared.clear()
         QuitLog.recordQuit(pauses: store.widgetScripts.pauses, history: quitHistory)
+        if Autopilot.shared.stopBeforeQuitting(done: { sender.reply(toApplicationShouldTerminate: true) }) { return .terminateLater }
         return .terminateNow
     }
 
