@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import os
 
 /// The default output device's, or with `input` the default input device's, volume, mute state and
 /// name from CoreAudio, and for input whether any app records from it. Its listeners follow the
@@ -11,18 +12,19 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
     /// How long the volume shows after a change, in seconds.
     static let changedVolumeDuration = 1.5
 
+    var readsOffMainActor: Bool { true }
     private let input: Bool
     private let relay = MainQueueRelay()
     private let queue = DispatchQueue(label: "StableBar.AudioMonitor")
-    /// The last output read, which the next read compares with. Only touched on the main actor, where
-    /// reads happen.
-    private var previous: ScriptOutput?
+    /// The last output read, which the next read compares with.
+    private let previous = OSAllocatedUnfairLock<ScriptOutput?>(initialState: nil)
     // The listener state below is only touched on `queue`, where CoreAudio delivers the listeners.
     private var systemListener: AudioObjectPropertyListenerBlock?
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var deviceListener: AudioObjectPropertyListenerBlock?
     private var deviceAddresses: [AudioObjectPropertyAddress] = []
-    private var processes: [AudioObjectID] = []
+    /// The process listeners that registered, each a process and an index in `processAddresses`.
+    private var processListeners: Set<ProcessListener> = []
     private var processListener: AudioObjectPropertyListenerBlock?
 
     init(input: Bool = false) {
@@ -59,12 +61,34 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
                                                                      mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     private static let inputDevicesAddress = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyDevices,
                                                                         mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+    /// What each audio process is watched for: whether it records, and from which devices.
+    private static let processAddresses = [recordingAddress, inputDevicesAddress]
+
+    private struct ProcessListener: Hashable {
+        let process: AudioObjectID
+        let address: Int
+    }
 
     func read() throws -> ScriptOutput {
         if input { return try readDevice() }
-        let output = Self.showingChange(to: try readDevice(), from: previous)
-        previous = output
-        return output
+        let raw = try readDevice()
+        return previous.withLock { previous in
+            let output = Self.showingChange(to: raw, from: previous)
+            previous = output
+            return output
+        }
+    }
+
+    /// Reads only the default input device's recording and mute status, skipping device enumeration and volumes.
+    func readInputStatus() throws -> (inUse: Bool, muted: Bool?) {
+        let device = try Self.defaultDevice(input: true)
+        guard device != kAudioObjectUnknown else { return (false, nil) }
+        var muteAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeInput,
+                                                     mElement: kAudioObjectPropertyElementMain)
+        var muted: UInt32 = 0
+        var muteSize = UInt32(MemoryLayout<UInt32>.size)
+        let muteStatus = AudioObjectGetPropertyData(device, &muteAddress, 0, nil, &muteSize, &muted)
+        return (isRecording(from: device), muteStatus == noErr ? (muted != 0) : nil)
     }
 
     /// Reads only the default device's mute state without enumerating processes or devices.
@@ -238,30 +262,38 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
         deviceAddresses = []
     }
 
-    /// On `queue`: moves the recording listener to the current processes.
+    /// On `queue`: updates the recording listeners to match the current audio processes without re-registering existing ones.
     private func watchProcesses() {
-        unwatchProcesses()
-        guard systemListener != nil, readsProcesses else { return }
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.relay.notify() }
-        processes = Self.objects(of: AudioObjectID(kAudioObjectSystemObject), at: Self.processListAddress)
-        for process in processes {
-            for var address in [Self.recordingAddress, Self.inputDevicesAddress] {
-                AudioObjectAddPropertyListenerBlock(process, &address, queue, listener)
-            }
+        guard systemListener != nil, readsProcesses else {
+            unwatchProcesses()
+            return
         }
+        let listener = processListener ?? { [weak self] _, _ in self?.relay.notify() }
         processListener = listener
+        let current = Self.objects(of: AudioObjectID(kAudioObjectSystemObject), at: Self.processListAddress)
+        let wanted = Set(current.flatMap { process in Self.processAddresses.indices.map { ProcessListener(process: process, address: $0) } })
+        for watched in processListeners.subtracting(wanted) {
+            var address = Self.processAddresses[watched.address]
+            AudioObjectRemovePropertyListenerBlock(watched.process, &address, queue, listener)
+        }
+        // A listener that failed to register is tried again at the next change.
+        var registered = processListeners.intersection(wanted)
+        for missing in wanted.subtracting(processListeners) {
+            var address = Self.processAddresses[missing.address]
+            if AudioObjectAddPropertyListenerBlock(missing.process, &address, queue, listener) == noErr { registered.insert(missing) }
+        }
+        processListeners = registered
     }
 
     /// On `queue`.
     private func unwatchProcesses() {
         if let processListener {
-            for process in processes {
-                for var address in [Self.recordingAddress, Self.inputDevicesAddress] {
-                    AudioObjectRemovePropertyListenerBlock(process, &address, queue, processListener)
-                }
+            for watched in processListeners {
+                var address = Self.processAddresses[watched.address]
+                AudioObjectRemovePropertyListenerBlock(watched.process, &address, queue, processListener)
             }
         }
-        processes = []
+        processListeners = []
         processListener = nil
     }
 

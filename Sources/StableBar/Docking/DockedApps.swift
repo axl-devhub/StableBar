@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 
 /// Runs the drawer of every app in a `dockedApp` widget, for all of StableBar: it launches the docked app, slides its
 /// real window out under its icon through Accessibility, and hides the app again, as each app's
@@ -110,16 +111,62 @@ final class DockedApps {
         Set(apps.compactMap(bundleID)).sorted()
     }
 
+    private struct AppMetadataCache: @unchecked Sendable {
+        var icons: [String: NSImage] = [:]
+        var names: [String: String] = [:]
+        var bundleIDs: [String: String] = [:]
+        /// Where each app was found, checked before a cached value is used.
+        var urls: [String: URL] = [:]
+
+        mutating func remember(_ url: URL?, for app: String) {
+            guard let url else { return }
+            // Everything goes at once, so no icon or name outlives the place that tells whether its app is still there.
+            if urls.count >= 128 { self = AppMetadataCache() }
+            urls[app] = url
+        }
+
+        mutating func forget(_ app: String) {
+            icons[app] = nil
+            names[app] = nil
+            bundleIDs[app] = nil
+            urls[app] = nil
+        }
+    }
+
+    private nonisolated static let metadataCache = OSAllocatedUnfairLock(initialState: AppMetadataCache())
+
+    /// Forgets what's cached about an app once nothing is where it was found, so it falls back as an uninstalled app
+    /// does. A file check, unlike asking Launch Services or reading the bundle again.
+    private nonisolated static func forgetIfGone(_ settings: DockedAppSettings) {
+        guard let url = metadataCache.withLock({ $0.urls[settings.app] }), !FileManager.default.fileExists(atPath: url.path) else { return }
+        metadataCache.withLock { $0.forget(settings.app) }
+    }
+
     /// The app's bundle ID, read from the app when it's docked by path.
     nonisolated static func bundleID(_ settings: DockedAppSettings) -> String? {
-        settings.isPath ? applicationURL(settings).flatMap { Bundle(url: $0)?.bundleIdentifier } : settings.app
+        guard settings.isPath else { return settings.app }
+        forgetIfGone(settings)
+        if let cached = metadataCache.withLock({ $0.bundleIDs[settings.app] }) { return cached }
+        // An app that isn't installed yet isn't cached, so it gets its bundle ID once it is.
+        let url = applicationURL(settings)
+        guard let id = url.flatMap({ Bundle(url: $0)?.bundleIdentifier }) else { return nil }
+        metadataCache.withLock { cache in
+            if cache.bundleIDs.count >= 128 { cache.bundleIDs.removeAll(keepingCapacity: true) }
+            cache.bundleIDs[settings.app] = id
+            cache.remember(url, for: settings.app)
+        }
+        return id
     }
 
     func isOpen(_ settings: DockedAppSettings) -> Bool { openApps.contains(settings.app) }
 
     private func refreshOpenApps() {
         let open = Set(machines.values.map(\.settings).filter { Self.running($0) != nil }.map(\.app))
-        if open != openApps { openApps = open }
+        if open != openApps {
+            openApps = open
+            // An app that launched or quit may have been installed, updated or replaced meanwhile.
+            Self.metadataCache.withLock { $0 = AppMetadataCache() }
+        }
         // An app docked by its path has a bundle ID only once it's installed.
         let ids = Self.bundleIDs(machines.values.map(\.settings))
         if ids != bundleIDs { bundleIDs = ids }
@@ -640,8 +687,18 @@ final class DockedApps {
 
     /// The app's icon, or a generic one while it isn't installed.
     nonisolated static func icon(_ settings: DockedAppSettings) -> NSImage {
-        running(settings)?.icon ?? applicationURL(settings).map { NSWorkspace.shared.icon(forFile: $0.path) }
-            ?? NSWorkspace.shared.icon(for: .application)
+        forgetIfGone(settings)
+        if let cached = metadataCache.withLock({ $0.icons[settings.app] }) { return cached }
+        let url = applicationURL(settings)
+        guard let image = running(settings)?.icon ?? url.map({ NSWorkspace.shared.icon(forFile: $0.path) }) else {
+            return NSWorkspace.shared.icon(for: .application)
+        }
+        metadataCache.withLock { cache in
+            if cache.icons.count >= 128 { cache.icons.removeAll(keepingCapacity: true) }
+            cache.icons[settings.app] = image
+            cache.remember(url, for: settings.app)
+        }
+        return image
     }
 
     // MARK: Watching
@@ -871,9 +928,15 @@ enum DockedWindow {
 extension DockedApps {
     /// The app's name, or the end of its bundle ID while it isn't installed.
     nonisolated static func name(_ settings: DockedAppSettings) -> String {
-        if let url = applicationURL(settings) {
-            return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        forgetIfGone(settings)
+        if let cached = metadataCache.withLock({ $0.names[settings.app] }) { return cached }
+        guard let url = applicationURL(settings) else { return settings.app.split(separator: ".").last.map(String.init) ?? settings.app }
+        let resolved = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        metadataCache.withLock { cache in
+            if cache.names.count >= 128 { cache.names.removeAll(keepingCapacity: true) }
+            cache.names[settings.app] = resolved
+            cache.remember(url, for: settings.app)
         }
-        return settings.app.split(separator: ".").last.map(String.init) ?? settings.app
+        return resolved
     }
 }

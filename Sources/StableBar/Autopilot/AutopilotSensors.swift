@@ -30,6 +30,14 @@ final class AutopilotSensors {
         }
     }
 
+    private struct SlowFacts: Equatable, Sendable {
+        var wifi: String?
+        var camera = false
+        var microphone = false
+        /// Whether the camera and microphone were read, so a failed read isn't kept as both off.
+        var readPrivacy = false
+    }
+
     /// The screen is shared, as the person said with `StableBar --sharing on`.
     var screenSharing = false
     /// The apps that make calls, the first of which runs while the microphone or camera is in use.
@@ -38,10 +46,18 @@ final class AutopilotSensors {
     private var needs = Needs()
     private let privacy = PrivacyMonitor()
     private let power = PowerMonitor()
-    private let wifi = WiFiMonitor()
+    private let wifi = WiFiMonitor(monitorLinkQuality: false)
     private var displayObserver: NSObjectProtocol?
     private var appObserver: NSObjectProtocol?
     private var meetingTask: Task<Void, Never>?
+    private var slowFacts: SlowFacts?
+    private var slowReadTask: Task<Void, Never>?
+    private var slowReadPending = false
+    /// Counts changes to what's watched, so a read that started before one neither publishes nor clears a newer task.
+    private var slowGeneration = 0
+    /// Whether the monitors that keep `slowFacts` current started; without them each sense reads again.
+    private var followsWiFi = false
+    private var followsPrivacy = false
     private var meeting = false
 
     init(changed: @escaping @MainActor () -> Void) { self.changed = changed }
@@ -49,14 +65,23 @@ final class AutopilotSensors {
     func watch(_ needs: Needs) {
         guard needs != self.needs else { return }
         let relay: @Sendable () -> Void = { [weak self] in MainActor.assumeIsolated { self?.changed() } }
+        let slowRelay: @Sendable () -> Void = { [weak self] in MainActor.assumeIsolated { self?.scheduleSlowRead() } }
         if needs.privacy != self.needs.privacy {
-            if needs.privacy { try? privacy.start(changed: relay) } else { privacy.stop() }
+            if needs.privacy { followsPrivacy = (try? privacy.start(changed: slowRelay)) != nil } else { privacy.stop(); followsPrivacy = false }
         }
         if needs.power != self.needs.power {
             if needs.power { try? power.start(changed: relay) } else { power.stop() }
         }
         if needs.wifi != self.needs.wifi {
-            if needs.wifi { try? wifi.start(changed: relay) } else { wifi.stop() }
+            if needs.wifi { followsWiFi = (try? wifi.start(changed: slowRelay)) != nil } else { wifi.stop(); followsWiFi = false }
+        }
+        if needs.wifi != self.needs.wifi || needs.privacy != self.needs.privacy {
+            // The next sense reads what the new set watches.
+            slowGeneration += 1
+            slowReadTask?.cancel()
+            slowReadTask = nil
+            slowReadPending = false
+            slowFacts = nil
         }
         if needs.displays != self.needs.displays {
             if needs.displays {
@@ -93,13 +118,69 @@ final class AutopilotSensors {
         facts.onBattery = context.onBattery
         facts.externalDisplay = context.externalDisplay
         facts.frontApp = context.app.isEmpty ? nil : context.app
-        if needs.wifi { facts.wifi = SystemContext.wifiNetwork() }
-        if needs.privacy, let fields = try? privacy.read().fields {
-            facts.camera = fields["camera"] == "true"
-            facts.microphone = fields["microphone"] == "true"
+        if needs.wifi || needs.privacy {
+            let slow: SlowFacts
+            if let cached = slowFacts {
+                slow = cached
+            } else {
+                slow = Self.readSlowFacts(wifi: needs.wifi, privacy: needs.privacy ? privacy : nil)
+                if isFollowed(slow) { slowFacts = slow }
+            }
+            if needs.wifi { facts.wifi = slow.wifi }
+            if needs.privacy {
+                facts.camera = slow.camera
+                facts.microphone = slow.microphone
+            }
         }
         if facts.microphone || facts.camera { facts.callApp = callApp(front: facts.frontApp) }
         return facts
+    }
+
+    private nonisolated static func readSlowFacts(wifi: Bool, privacy: PrivacyMonitor?) -> SlowFacts {
+        var result = SlowFacts()
+        if wifi { result.wifi = SystemContext.wifiNetwork() }
+        if let privacy, let fields = try? privacy.read().fields {
+            result.camera = fields["camera"] == "true"
+            result.microphone = fields["microphone"] == "true"
+            result.readPrivacy = true
+        }
+        return result
+    }
+
+    /// Whether `facts` stay current until a monitor says otherwise: every watched monitor started and every read worked.
+    private func isFollowed(_ facts: SlowFacts) -> Bool {
+        (!needs.wifi || followsWiFi) && (!needs.privacy || (followsPrivacy && facts.readPrivacy))
+    }
+
+    /// Reads CoreWLAN, CoreAudio and CoreMediaIO off the main thread and notifies Autopilot only
+    /// when a watched fact actually changed.
+    private func scheduleSlowRead() {
+        guard needs.wifi || needs.privacy else { return }
+        if slowReadTask != nil {
+            slowReadPending = true
+            return
+        }
+        slowReadPending = false
+        let generation = slowGeneration
+        slowReadTask = Task { [weak self] in
+            while let self, !Task.isCancelled, self.slowGeneration == generation {
+                let watchWiFi = self.needs.wifi
+                let watchPrivacy = self.needs.privacy ? self.privacy : nil
+                let next = (try? await BlockingWork.run {
+                    Self.readSlowFacts(wifi: watchWiFi, privacy: watchPrivacy)
+                })
+                guard !Task.isCancelled, self.slowGeneration == generation else { break }
+                // While the microphone or camera is in use, the change can be a call app that started or quit, which
+                // the facts don't hold: sense again so the call app is read anew.
+                if let next, next != self.slowFacts || next.microphone || next.camera {
+                    self.slowFacts = self.isFollowed(next) ? next : nil
+                    self.changed()
+                }
+                if !self.slowReadPending { break }
+                self.slowReadPending = false
+            }
+            if let self, self.slowGeneration == generation { self.slowReadTask = nil }
+        }
     }
 
     /// The call app in front, or else the first that runs.
