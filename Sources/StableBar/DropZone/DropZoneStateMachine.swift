@@ -26,6 +26,10 @@ struct DropZoneStateMachine: StateMachine, Equatable {
     enum Event: Equatable {
         /// Whether the overlay shows during a drag. Docked app icons take drops either way.
         case configure(overlay: Bool)
+        /// Whether the shelf currently holds items.
+        case shelfItemsChanged(Bool)
+        /// Whether the bar shows a Shelf widget. Without one, a compact bar-edge tab holds the shelf while it has items.
+        case shelfWidgetChanged(Bool)
         case dragEntered
         /// The slot under the pointer, or none.
         case dragMoved(DropSlot?)
@@ -36,7 +40,11 @@ struct DropZoneStateMachine: StateMachine, Equatable {
         /// The drag ended without a drop here.
         case dragEnded
         case processingFinished
+        /// A drop that put items on the shelf finished, so open the shelf right away.
+        case shelfDropFinished
         case openShelf
+        /// Items dropped on the edge tab finished going onto the shelf: open it now, or once a newer drag is done.
+        case edgeTabDropAdded
         case closeShelf
         case toggleShelf
         /// The left button went down or up outside the shelf: a click closes it, but a press that became a drag, such
@@ -53,7 +61,11 @@ struct DropZoneStateMachine: StateMachine, Equatable {
         case startGraceTimer(seconds: Double, Int)
         case run(DropSlot)
         case showShelf
+        /// Opens the shelf where a drop landed: out of the overlay when it showed, otherwise at the bar dropped on.
+        case showDroppedShelf(fromOverlay: Bool)
         case hideShelf
+        case showEdgeTab
+        case hideEdgeTab
     }
 
     /// How long a drag can be away from the bar and the overlay, crossing between them, before the zone disarms.
@@ -61,24 +73,45 @@ struct DropZoneStateMachine: StateMachine, Equatable {
 
     private(set) var mode = Mode.idle
     private(set) var showsOverlay = false
+    private(set) var hasShelfItems = false
+    private(set) var hasShelfWidget = false
+    private(set) var edgeTabOut = false
     private var overlayOut = false
     private var timers = 0
     /// The drop still running when the zone was masked, which unmasking waits for, so its end can't finish a later one.
     private var runningWhileMasked: DropSlot?
     private var pressedOutsideAt: CGPoint?
+    /// An edge-tab drop finished while a newer drag held the zone; the shelf opens when the zone is idle again.
+    private var opensShelfWhenIdle = false
 
     /// Whether a drop now lands on a slot.
     var slot: DropSlot? {
         if case let .hoveringSlot(slot) = mode { slot } else { nil }
     }
 
+    private var wantsEdgeTab: Bool {
+        hasShelfItems && !hasShelfWidget && !overlayOut && mode != .shelfOpen && mode != .masked
+    }
+
     mutating func handle(_ event: Event) -> [Effect] {
+        var effects = transition(event)
+        syncEdgeTab(&effects)
+        return effects
+    }
+
+    private mutating func transition(_ event: Event) -> [Effect] {
         switch event {
         case let .configure(overlay):
             showsOverlay = overlay
             guard !overlay, overlayOut else { return [] }
             overlayOut = false
             return [.hideOverlay]
+        case let .shelfItemsChanged(hasItems):
+            hasShelfItems = hasItems
+            return []
+        case let .shelfWidgetChanged(hasWidget):
+            hasShelfWidget = hasWidget
+            return []
         case .dragEntered:
             switch mode {
             case .idle:
@@ -94,7 +127,7 @@ struct DropZoneStateMachine: StateMachine, Equatable {
             case .shelfOpen:
                 // The overlay, with its own Shelf target, takes over where the open shelf hangs.
                 mode = .idle
-                return [.hideShelf] + handle(.dragEntered)
+                return [.hideShelf] + transition(.dragEntered)
             case .processing, .masked:
                 return []
             }
@@ -107,7 +140,7 @@ struct DropZoneStateMachine: StateMachine, Equatable {
                 mode = next
                 return [.highlight(slot)]
             case .idle, .shelfOpen:
-                return handle(.dragEntered) + handle(.dragMoved(slot))
+                return transition(.dragEntered) + transition(.dragMoved(slot))
             case .processing, .masked:
                 return []
             }
@@ -136,8 +169,29 @@ struct DropZoneStateMachine: StateMachine, Equatable {
             }
             guard case .processing = mode else { return [] }
             return disarm()
+        case .shelfDropFinished:
+            if mode == .masked {
+                runningWhileMasked = nil
+                return []
+            }
+            guard case .processing = mode else { return [] }
+            timers += 1
+            let hadOverlay = overlayOut
+            overlayOut = false
+            opensShelfWhenIdle = false
+            mode = .shelfOpen
+            pressedOutsideAt = nil
+            return [.showDroppedShelf(fromOverlay: hadOverlay)]
+        case .edgeTabDropAdded:
+            switch mode {
+            case .idle: return transition(.openShelf)
+            case .armed, .hoveringSlot, .processing: opensShelfWhenIdle = true
+            case .shelfOpen, .masked: break
+            }
+            return []
         case .openShelf:
             guard mode == .idle else { return [] }
+            opensShelfWhenIdle = false
             mode = .shelfOpen
             pressedOutsideAt = nil
             return [.showShelf]
@@ -146,17 +200,18 @@ struct DropZoneStateMachine: StateMachine, Equatable {
             mode = .idle
             return [.hideShelf]
         case .toggleShelf:
-            return handle(mode == .shelfOpen ? .closeShelf : .openShelf)
+            return transition(mode == .shelfOpen ? .closeShelf : .openShelf)
         case let .pressedOutside(point):
             pressedOutsideAt = mode == .shelfOpen ? point : nil
             return []
         case let .releasedOutside(point):
             defer { pressedOutsideAt = nil }
             guard let pressed = pressedOutsideAt, hypot(point.x - pressed.x, point.y - pressed.y) < 5 else { return [] }
-            return handle(.closeShelf)
+            return transition(.closeShelf)
         case let .mask(masked):
             if masked {
                 guard mode != .masked else { return [] }
+                opensShelfWhenIdle = false
                 var effects: [Effect] = []
                 if overlayOut { effects.append(.hideOverlay) }
                 if mode == .shelfOpen { effects.append(.hideShelf) }
@@ -173,12 +228,21 @@ struct DropZoneStateMachine: StateMachine, Equatable {
         }
     }
 
+    private mutating func syncEdgeTab(_ effects: inout [Effect]) {
+        guard wantsEdgeTab != edgeTabOut else { return }
+        edgeTabOut = wantsEdgeTab
+        effects.append(edgeTabOut ? .showEdgeTab : .hideEdgeTab)
+    }
+
     private mutating func disarm() -> [Effect] {
         timers += 1
         mode = .idle
-        guard overlayOut else { return [] }
-        overlayOut = false
-        return [.hideOverlay]
+        var effects: [Effect] = []
+        if overlayOut {
+            overlayOut = false
+            effects.append(.hideOverlay)
+        }
+        return opensShelfWhenIdle ? effects + transition(.openShelf) : effects
     }
 }
 
@@ -200,5 +264,99 @@ enum DropZoneLayout {
     /// The slot under `point`, if any, among `slots`.
     static func slot(at point: CGPoint, slots: Int) -> Int? {
         (0..<slots).first { frame(ofSlot: $0).contains(point) }
+    }
+}
+
+/// Where the tucked shelf tab sits relative to the bar and screen (AppKit coordinates, origin bottom-left).
+struct DropShelfEdgeTabPlacement: Equatable, Sendable {
+    enum Style: Equatable, Sendable {
+        /// Seamless extension descending directly from a notched display's camera housing.
+        case underNotch
+        /// Flush against a top-edge bar.
+        case topAttached
+        /// Flush against a bottom-edge bar.
+        case bottomAttached
+        /// Detached pill near a floating bar (for example, transparent or island setups).
+        case floating
+    }
+
+    let frame: CGRect
+    let style: Style
+    let atBottom: Bool
+    /// Top padding covered by the hardware notch so content sits cleanly below it.
+    let topInset: CGFloat
+}
+
+enum DropShelfEdgeTabLayout {
+    static let height: CGFloat = 26
+    static let minWidth: CGFloat = 84
+    static let maxWidth: CGFloat = 128
+    static let floatingGap: CGFloat = 4
+    static let edgeInset: CGFloat = 12
+
+    static func style(screenFrame: CGRect, barFrame: CGRect?, notch: ClosedRange<CGFloat>?,
+                      barIsFloating: Bool) -> DropShelfEdgeTabPlacement.Style {
+        let atBottom = barFrame.map { $0.midY < screenFrame.midY } ?? false
+        if !atBottom, let notch, notch.upperBound > notch.lowerBound { return .underNotch }
+        if atBottom {
+            let flush = !barIsFloating && (barFrame.map { $0.minY <= screenFrame.minY + 1 } ?? true)
+            return flush ? .bottomAttached : .floating
+        }
+        let flush = !barIsFloating && (barFrame.map { $0.maxY >= screenFrame.maxY - 1 } ?? true)
+        return flush ? .topAttached : .floating
+    }
+
+    static func place(size: CGSize, screenFrame: CGRect, visibleFrame: CGRect, barFrame: CGRect?,
+                      notch: ClosedRange<CGFloat>?, notchHeight: CGFloat,
+                      barIsFloating: Bool) -> DropShelfEdgeTabPlacement {
+        let style = style(screenFrame: screenFrame, barFrame: barFrame, notch: notch, barIsFloating: barIsFloating)
+        let atBottom = barFrame.map { $0.midY < screenFrame.midY } ?? false
+        let height = max(size.height, Self.height)
+
+        if style == .underNotch, let notch {
+            // Match the hardware notch width and start at the top of the screen so the tab fuses with it without a seam.
+            let notchWidth = notch.upperBound - notch.lowerBound
+            let finalWidth = max(min(max(size.width, minWidth), maxWidth), notchWidth)
+            let notchCenterX = screenFrame.minX + (notch.lowerBound + notch.upperBound) / 2
+            let x = clampX(notchCenterX - finalWidth / 2, width: finalWidth, in: screenFrame)
+            let topInset = max(notchHeight, 0)
+            let totalHeight = topInset + height
+            return DropShelfEdgeTabPlacement(
+                frame: CGRect(x: x.rounded(), y: (screenFrame.maxY - totalHeight).rounded(),
+                              width: finalWidth.rounded(.up), height: totalHeight.rounded(.up)),
+                style: .underNotch,
+                atBottom: false,
+                topInset: topInset.rounded()
+            )
+        }
+
+        let width = min(max(size.width, minWidth), maxWidth)
+        let x = clampX(screenFrame.midX - width / 2, width: width, in: visibleFrame)
+
+        if atBottom {
+            let barTop = barFrame?.maxY ?? visibleFrame.minY
+            let y = style == .bottomAttached ? barTop : barTop + floatingGap
+            return DropShelfEdgeTabPlacement(
+                frame: CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(.up), height: height.rounded(.up)),
+                style: style,
+                atBottom: true,
+                topInset: 0
+            )
+        }
+
+        let barBottom = barFrame?.minY ?? screenFrame.maxY
+        let y = style == .topAttached ? barBottom - height : barBottom - floatingGap - height
+        return DropShelfEdgeTabPlacement(
+            frame: CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(.up), height: height.rounded(.up)),
+            style: style,
+            atBottom: false,
+            topInset: 0
+        )
+    }
+
+    private static func clampX(_ rawX: CGFloat, width: CGFloat, in bounds: CGRect) -> CGFloat {
+        let minX = bounds.minX + edgeInset
+        let maxX = max(minX, bounds.maxX - width - edgeInset)
+        return min(max(rawX, minX), maxX)
     }
 }
