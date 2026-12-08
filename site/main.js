@@ -23,6 +23,9 @@ const panes = [...pop.querySelectorAll(".pane")];
 const menu = pop.querySelector('[data-id="more"]');
 const heroNote = document.querySelector(".hero-note");
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+/* The springs (springs.js). Without them every change below is instant, or eased by the stylesheet as before. */
+const SP = window.StableSprings;
+if (SP) root.classList.add("springs");
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 let openId = null;
 let editing = false;
@@ -46,21 +49,67 @@ const trackAt = document.getElementById("np-at");
 const trackBar = document.getElementById("np-bar");
 /* Now playing's popup and Sound's both play and pause it */
 const playButtons = [...pop.querySelectorAll(".play")];
+/* The popups' artwork sinks back on a spring when the track pauses and springs forward when it plays; reduced, it dims */
+const arts = [...pop.querySelectorAll(".np-pop .now .art, .snd-pop .music .art")];
+const paintArt = () => {
+  const v = artLift.value, reduced = SP.reduced();
+  for (const a of arts) {
+    a.style.scale = reduced || v === 1 ? "" : String(0.8 + 0.2 * v);
+    a.style.opacity = !reduced || v === 1 ? "" : String(0.7 + 0.3 * v);
+  }
+};
+const artLift = SP && new SP.Spring({ render: paintArt }, 1, "snap", 0.002);
+/* paused artwork at rest swaps sinking for dimming as Reduce Motion changes */
+if (artLift) reduce.addEventListener("change", paintArt);
 for (const b of playButtons) b.addEventListener("click", () => {
   track.playing = !track.playing;
   dock.classList.toggle("paused", !track.playing);
   for (const p of playButtons) p.setAttribute("aria-label", track.playing ? "Pause" : "Play");
+  artLift?.to(track.playing ? 1 : 0);
 });
 
-/* Clocks show the visitor's real time */
+/* A clock's changed digits roll over like an odometer's; the clock is plain text again once they've landed */
+const clockState = new WeakMap();
+function paintClock(c, lead, text) {
+  const st = clockState.get(c) || {};
+  clockState.set(c, st);
+  const before = st.text;
+  if (before === text && st.lead === lead) return;
+  st.text = text;
+  st.lead = lead;
+  st.rolling = false;
+  st.roll?.jump(1);
+  if (!SP || SP.reduced() || before === undefined || before.length !== text.length || !c.isConnected) {
+    c.innerHTML = lead + text;
+    return;
+  }
+  const spans = [...text].map((ch, i) => ch === before[i] ? ch
+    : `<span class="dg"><span aria-hidden="true">${before[i]}</span><span>${ch}</span></span>`).join("");
+  c.innerHTML = lead + spans;
+  const digits = [...c.querySelectorAll(".dg")];
+  const owner = {
+    render() {
+      const t = st.roll.value, k = clamp(t, 0, 1);
+      for (const d of digits) {
+        d.firstElementChild.style.cssText = `opacity: ${1 - k}; transform: translateY(${-t * 0.75}em)`;
+        d.lastElementChild.style.cssText = `opacity: ${k}; transform: translateY(${(1 - t) * 0.75}em)`;
+      }
+    },
+    settled() { st.rolling = false; c.innerHTML = lead + text; },
+  };
+  st.roll = new SP.Spring(owner, 0, "roll", 0.002);
+  st.rolling = true;
+  owner.render();
+  st.roll.to(1);
+}
 function tick() {
   const d = new Date();
   const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const day = `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.getDate()} ${d.toLocaleDateString("en-GB", { month: "short" })}`;
   for (const c of document.querySelectorAll(".clock")) {
-    if (c.dataset.format === "full") c.innerHTML = `<span class="day">${day}&nbsp;&nbsp;</span>${hm}`;
-    else if (c.dataset.format === "seconds") c.textContent = d.toLocaleTimeString("en-GB");
-    else c.textContent = hm;
+    if (c.dataset.format === "full") paintClock(c, `<span class="day">${day}&nbsp;&nbsp;</span>`, hm);
+    else if (c.dataset.format === "seconds") paintClock(c, "", d.toLocaleTimeString("en-GB"));
+    else paintClock(c, "", hm);
   }
   if (track.playing) track.at = (track.at + 1) % track.length;
   trackAt.textContent = `${Math.floor(track.at / 60)}:${String(track.at % 60).padStart(2, "0")}`;
@@ -147,17 +196,73 @@ function anchorFor(id) {
   const w = bar.querySelector(`[data-pop="${id}"]`);
   return w.classList.contains("over") ? more : w;
 }
-function place() {
-  if (!openId) return;
-  const pane = panes.find(p => p.dataset.id === openId);
+/* Where the popup goes for a widget, in the dock's coordinates */
+function popRect(id) {
+  const pane = panes.find(p => p.dataset.id === id);
   const dr = dock.getBoundingClientRect();
-  const a = anchorFor(openId).getBoundingClientRect();
+  const a = anchorFor(id).getBoundingClientRect();
   let left = a.left - dr.left + a.width / 2 - pane.offsetWidth / 2;
-  if (openId !== "more" && anchorFor(openId) === more) left = a.right - dr.left - pane.offsetWidth;
-  pop.style.left = `${clamp(left, 8, dr.width - pane.offsetWidth - 8)}px`;
-  pop.style.top = `${bar.getBoundingClientRect().bottom - dr.top + 6}px`;
-  pop.style.width = `${pane.offsetWidth}px`;
-  pop.style.height = `${pane.offsetHeight}px`;
+  if (id !== "more" && anchorFor(id) === more) left = a.right - dr.left - pane.offsetWidth;
+  left = clamp(left, 8, dr.width - pane.offsetWidth - 8);
+  const top = bar.getBoundingClientRect().bottom - dr.top + 6;
+  return { left, top, right: left + pane.offsetWidth, bottom: top + pane.offsetHeight };
+}
+function place(animate = false) {
+  if (!openId) return;
+  const r = popRect(openId);
+  if (!popFrame) {
+    pop.style.left = `${r.left}px`;
+    pop.style.top = `${r.top}px`;
+    pop.style.width = `${r.right - r.left}px`;
+    pop.style.height = `${r.bottom - r.top}px`;
+  } else if (morph || animate || popFrame.moving) {
+    if (morph) morph.to = r;
+    popFrame.to(r, animate && !popFrame.moving && !morph ? { role: "morph" } : {});
+  } else popFrame.jump(r);
+}
+
+/* The popup is one frame on four edge springs. A widget's popup grows out of the widget, and another widget's popup out
+   of the one that is open, the far edge trailing. The old contents fade as the frame leaves, and the new ones once it
+   mostly covers them (the app's MorphFade). */
+const popFrame = SP && new SP.EdgeFrame();
+let morph = null;
+if (popFrame) {
+  popFrame.onUpdate = f => {
+    const r = f.rect;
+    pop.style.left = `${r.left}px`;
+    pop.style.top = `${r.top}px`;
+    pop.style.width = `${r.width}px`;
+    pop.style.height = `${r.height}px`;
+    if (morph) fadePanes(r);
+  };
+  popFrame.onSettle = () => endMorph();
+}
+// the mean progress of the edges that move more than 1px, clamped to 0…1; 1 when none move
+function coverage(r, from, to) {
+  const done = ["left", "top", "right", "bottom"].filter(k => Math.abs(to[k] - from[k]) > 1)
+    .map(k => clamp((r[k] - from[k]) / (to[k] - from[k]), 0, 1));
+  return done.length ? done.reduce((a, b) => a + b, 0) / done.length : 1;
+}
+function fadePanes(r) {
+  const c = coverage(r, morph.from, morph.to);
+  const into = SP.smooth((c - 0.35) / 0.5), out = 1 - SP.smooth(c / 0.6);
+  for (const [p, alpha] of morph.panes) {
+    // a pane that comes back before it faded out holds what it showed instead of dropping to nothing
+    p.style.opacity = p === morph.into ? Math.max(into, alpha) : alpha * out;
+    p.style.translate = `${(r.width - morph.widths.get(p)) / 2}px 0`;
+  }
+}
+function beginMorph(from, to, into, alphas) {
+  endMorph();
+  const panes = new Map(), widths = new Map();
+  for (const [p, a] of alphas) if (a > 0.01 || p === into) { panes.set(p, a); widths.set(p, p.offsetWidth); }
+  for (const p of panes.keys()) { p.style.transition = "none"; p.style.visibility = "visible"; }
+  morph = { from, to, into, panes, widths };
+}
+function endMorph() {
+  if (!morph) return;
+  for (const p of morph.panes.keys()) for (const k of ["transition", "visibility", "opacity", "translate"]) p.style.removeProperty(k);
+  morph = null;
 }
 /* The control that opens a widget's popup: the widget itself, or the app name in StableBar's menus */
 const popButton = w => w.matches("button") ? w : w.querySelector(":scope > button");
@@ -167,15 +272,28 @@ function open(id) {
   hideTour();
   closeMenu();
   const from = openId;
+  const alphas = popFrame && !SP.reduced() && panes.map(p => [p, Number(getComputedStyle(p).opacity)]);
   openId = openId === id ? null : id;
-  pop.classList.toggle("morph", Boolean(from && openId));
+  if (!popFrame) pop.classList.toggle("morph", Boolean(from && openId));
   pop.classList.toggle("open", Boolean(openId));
   for (const p of panes) p.classList.toggle("on", p.dataset.id === openId);
   for (const w of bar.querySelectorAll("[data-pop]")) {
     w.classList.toggle("open", w.dataset.pop === openId || Boolean(openId && anchorFor(openId) === w));
     popButton(w)?.setAttribute("aria-expanded", w.classList.contains("open"));
   }
-  place();
+  if (!popFrame) return place();
+  if (!openId) return endMorph();
+  const to = popRect(openId);
+  endMorph();
+  if (!alphas) return popFrame.jump(to);
+  let start = popFrame.rect;
+  if (!from) {
+    const dr = dock.getBoundingClientRect(), a = anchorFor(openId).getBoundingClientRect();
+    start = { left: a.left - dr.left, top: a.top - dr.top, right: a.right - dr.left, bottom: a.bottom - dr.top };
+    popFrame.jump(start);
+  }
+  beginMorph(start, to, panes.find(p => p.dataset.id === openId), alphas);
+  popFrame.to(to, { from: start });
 }
 for (const w of bar.querySelectorAll("[data-pop]")) w.addEventListener("click", e => {
   if (e.target.closest("a")) return;
@@ -194,11 +312,45 @@ document.addEventListener("keydown", e => {
 
 /* Workspaces: the focus highlight slides to the one you click, as on the real bar.
    The postcard's large widget is the same four workspaces, and the drawing's beach huts follow. */
-const ind = bar.querySelector(".ind");
-function slide() {
-  const on = bar.querySelector(".wsi.on");
-  ind.style.setProperty("--x", `${on.offsetLeft}px`);
-  ind.style.setProperty("--w", `${on.offsetWidth}px`);
+/* A highlight whose edges are two springs: the one heading toward the new workspace leads, the other trails, so it stretches */
+function wsHighlight(scope, ind) {
+  const draw = (x, w) => { ind.style.setProperty("--x", `${x}px`); ind.style.setProperty("--w", `${Math.max(0, w)}px`); };
+  if (!SP) return () => { const on = scope.querySelector(".wsi.on"); draw(on.offsetLeft, on.offsetWidth); };
+  const owner = { render() { draw(left.value, right.value - left.value); } };
+  const left = new SP.Spring(owner, 0, "snap", 0.05), right = new SP.Spring(owner, 0, "snap", 0.05);
+  let placed = false;
+  return animate => {
+    const on = scope.querySelector(".wsi.on"), l = on.offsetLeft, r = l + on.offsetWidth;
+    if (!placed || !(animate || left.moving || right.moving)) {
+      placed = true;
+      left.jump(l);
+      right.jump(r);
+      return;
+    }
+    if (l !== left.target) {
+      left.role = l > left.target ? "trail" : "lead";
+      right.role = l > left.target ? "lead" : "trail";
+    }
+    left.to(l);
+    right.to(r);
+  };
+}
+const slideBar = wsHighlight(bar, bar.querySelector(".ind"));
+/* The postcard's widget fills its focused workspace from CSS; with the springs it gets a sliding highlight too */
+const card = document.querySelector(".ws-big");
+let slideCard = () => {};
+if (SP && card) {
+  const ind = document.createElement("span");
+  ind.className = "ind";
+  ind.setAttribute("aria-hidden", "true");
+  card.prepend(ind);
+  slideCard = wsHighlight(card, ind);
+  // its workspaces change width when the icons hide on a narrow screen and when the font loads
+  new ResizeObserver(() => slideCard()).observe(card);
+}
+function slide(animate = false) {
+  slideBar(animate);
+  slideCard(animate);
 }
 function focusWorkspace(n) {
   for (const e of document.querySelectorAll(".wsi[data-ws]")) {
@@ -206,7 +358,7 @@ function focusWorkspace(n) {
     e.classList.toggle("on", on);
     e.setAttribute("aria-pressed", on);
   }
-  slide();
+  slide(true);
   S("setWorkspace", n);
 }
 for (const el of document.querySelectorAll(".wsi[data-ws]")) el.addEventListener("click", () => focusWorkspace(Number(el.dataset.ws)));
@@ -221,7 +373,108 @@ finder.addEventListener("mouseleave", () => { finder.classList.remove("expand");
 
 /* Sound's popup: its filled sliders, devices, mute buttons and each app's output */
 const soundPane = pop.querySelector('[data-id="sound"]');
-const fill = input => input.closest(".lvl").style.setProperty("--f", input.value / 100);
+/* A filled slider on its range input, which stays the real control for the keyboard and screen readers. A pointer drag
+   follows exactly and stretches the slider like rubber past either end; a flick lands where its speed carries it and
+   bumps at the wall. A keyboard change, or the other linked volume, moves the fill on a spring. */
+class Fill {
+  constructor(input) {
+    this.input = input;
+    this.lvl = input.closest(".lvl");
+    this.pos = new SP.Spring(this, input.value / 100, "snap", 0.0005);
+    this.vel = new SP.Velocity();
+    this.render();
+    input.addEventListener("pointerdown", e => this.down(e));
+    input.addEventListener("pointermove", e => this.move(e));
+    for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) input.addEventListener(t, () => this.up());
+  }
+  // the pointer's place along the track, 0 at the thumb's centre at the left end and 1 at the right end
+  at(x) { const h = this.rect.height; return (x - this.rect.left - h / 2) / (this.rect.width - h); }
+  down(e) {
+    if (e.button) return;
+    try { this.input.setPointerCapture(e.pointerId); } catch {}
+    this.rect = this.input.getBoundingClientRect();
+    this.dragging = true;
+    // a press takes over from a flick still settling, whose values render() would otherwise go on sending
+    this.driving = false;
+    const x = this.last = this.at(e.clientX);
+    this.moved = false;
+    this.vel.reset(x);
+    this.pos.role = "snap";
+    this.pos.to(clamp(x, 0, 1));
+  }
+  move(e) {
+    if (!this.dragging) return;
+    this.moved = true;
+    const x = this.last = this.at(e.clientX);
+    this.vel.push(x);
+    this.pos.jump(x);
+  }
+  up() {
+    if (!this.dragging) return;
+    this.dragging = false;
+    this.pos.role = "snap";
+    // A tap sends the pressed value once, which desktop browsers' range input already did on the press, and the fill
+    // lands on it. Committing the spring's way there would send the old value back first.
+    if (!this.moved) {
+      this.commit(this.last);
+      return void this.pos.to(this.input.value / 100);
+    }
+    const v = SP.reduced() ? 0 : this.vel.get();
+    this.driving = true;
+    this.pos.to(clamp(this.last + v * 0.16, 0, 1), Math.abs(v) > 0.4 ? v : undefined);
+  }
+  // the input's value changed from outside the drag: the keyboard, or the other linked volume
+  sync() {
+    if (this.dragging || this.committing) return;
+    this.driving = false;
+    this.pos.role = pointerIsDown ? "follow" : "snap";
+    this.pos.to(this.input.value / 100);
+  }
+  commit(v) {
+    const value = String(Math.round(clamp(v, 0, 1) * 100));
+    if (value === this.input.value) return;
+    this.input.value = value;
+    this.committing = true;
+    this.input.dispatchEvent(new Event("input", { bubbles: true }));
+    this.committing = false;
+  }
+  settled() {
+    if (this.dragging || !this.driving) return;
+    this.driving = false;
+    this.commit(this.pos.value);
+  }
+  render() {
+    const raw = this.pos.value, v = clamp(raw, 0, 1);
+    this.lvl.style.setProperty("--f", v);
+    // past an end the whole slider stretches, by little enough to stay clear of the mute button beside it
+    const w = this.lvl.offsetWidth || 1, st = SP.reduced() ? 0 : SP.rubber((raw - v) * w, 6);
+    const sx = 1 + Math.abs(st) / w;
+    this.lvl.style.transformOrigin = st < 0 ? "100% 50%" : "0% 50%";
+    this.lvl.style.transform = Math.abs(st) > 0.01 ? `scale(${sx}, ${1 / Math.sqrt(sx)})` : "";
+    const inside = x => x >= -0.002 && x <= 1.002;
+    if (!this.dragging && this.wall !== undefined && inside(raw)) {
+      // back from the bump: stop at the wall instead of ringing on
+      const wall = this.wall;
+      this.wall = undefined;
+      if (this.pos.target === wall && Math.sign(this.pos.v) === (wall ? -1 : 1)) {
+        this.pos.jump(wall);
+        this.driving = false;
+        return this.commit(wall);
+      }
+    }
+    if (!this.dragging && !inside(raw)) this.wall = raw > 1 ? 1 : 0;
+    if (this.driving) this.commit(v);
+  }
+}
+let pointerIsDown = false;
+document.addEventListener("pointerdown", () => { pointerIsDown = true; }, true);
+for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () => { pointerIsDown = false; }, true);
+const fills = new Map();
+const fill = input => {
+  if (!SP) return input.closest(".lvl").style.setProperty("--f", input.value / 100);
+  if (!fills.has(input)) fills.set(input, new Fill(input));
+  else fills.get(input).sync();
+};
 for (const i of soundPane.querySelectorAll(".lvl input")) { fill(i); i.addEventListener("input", () => fill(i)); }
 /* Now playing's slider and the Sound card's are one volume */
 const volumes = [pop.querySelector(".np-pop .vol input"), soundPane.querySelector(".lvl input")];
@@ -234,15 +487,91 @@ for (const b of soundPane.querySelectorAll(".rb[aria-pressed]")) b.addEventListe
   b.setAttribute("aria-pressed", on);
   b.closest(".app")?.classList.toggle("muted", on);
 });
+/* A device list grows open and shut on a spring, the popup following its height. One lens follows the pointer from row to
+   row, stretching with its speed, and a newly chosen device's check pops in. */
+const devLists = new WeakMap();
+function devList(list) {
+  if (!SP) return null;
+  if (devLists.has(list)) return devLists.get(list);
+  const lens = document.createElement("i");
+  lens.className = "lens";
+  lens.setAttribute("aria-hidden", "true");
+  list.prepend(lens);
+  const st = { full: 0, checks: new WeakMap() };
+  st.grow = new SP.Spring({ render() {
+    const p = st.grow.value;
+    if (st.grow.moving) {
+      list.hidden = false;
+      list.style.overflow = "hidden";
+      list.style.height = `${Math.max(0, p) * st.full}px`;
+      // the card's 10px gap opens with the list
+      list.style.marginTop = `${-10 + 8 * clamp(p, 0, 1)}px`;
+      list.style.opacity = String(clamp(p * 1.5 - 0.25, 0, 1));
+    } else {
+      list.hidden = p === 0;
+      for (const k of ["height", "margin-top", "opacity", "overflow"]) list.style.removeProperty(k);
+    }
+    place();
+  } }, 0, "morph", 0.002);
+  const look = { render() {
+    // the faster it travels, the taller and narrower it gets
+    const stretch = Math.min(Math.abs(st.y.v) * 0.0005, 0.3);
+    lens.style.transform = `translateY(${st.y.value}px) scale(${1 - stretch * 0.1}, ${1 + stretch})`;
+    lens.style.opacity = String(clamp(st.shown.value, 0, 1));
+  } };
+  st.y = new SP.Spring(look, 0, "snap", 0.05);
+  st.shown = new SP.Spring(look, 0, "press", 0.005);
+  const rows = [...list.querySelectorAll("button")];
+  const hover = row => {
+    lens.style.height = `${row.offsetHeight}px`;
+    // it appears where the pointer comes in, and only travels once it's showing
+    if (st.shown.value < 0.05) st.y.jump(row.offsetTop); else st.y.to(row.offsetTop);
+    st.shown.to(1);
+  };
+  for (const row of rows) {
+    row.addEventListener("pointerenter", () => hover(row));
+    row.addEventListener("focus", () => { if (row.matches(":focus-visible")) hover(row); });
+  }
+  // a click focuses its row too, so only a keyboard's focus keeps the lens, on its row, once the pointer leaves
+  list.addEventListener("pointerleave", () => {
+    const focused = list.querySelector(":focus-visible");
+    if (focused) hover(focused); else st.shown.to(0);
+  });
+  list.addEventListener("focusout", e => { if (!list.contains(e.relatedTarget)) st.shown.to(0); });
+  devLists.set(list, st);
+  return st;
+}
+function popCheck(list, button) {
+  const st = devList(list), check = button.querySelector(".y");
+  if (!st || !check) return;
+  if (!st.checks.has(check)) st.checks.set(check, new SP.Spring({ render() {
+    const s = st.checks.get(check).value;
+    check.style.scale = s === 1 ? "" : String(s);
+  } }, 1, "snap", 0.002));
+  st.checks.get(check).jump(0.4).to(1);
+}
+for (const list of soundPane.querySelectorAll(".devs")) devList(list);
 for (const c of soundPane.querySelectorAll(".chev")) c.addEventListener("click", () => {
-  const list = c.closest(".card").querySelector(".devs");
-  list.hidden = !list.hidden;
-  c.setAttribute("aria-expanded", !list.hidden);
-  place();
+  const list = c.closest(".card").querySelector(".devs"), st = devList(list);
+  const open = st ? st.grow.target !== 1 : list.hidden;
+  c.setAttribute("aria-expanded", open);
+  if (!st) {
+    list.hidden = !open;
+    return place(true);
+  }
+  if (!st.grow.moving) {
+    list.hidden = false;
+    st.full = list.scrollHeight;
+  }
+  st.grow.to(open ? 1 : 0);
+  // draws the first step now, so an opening list doesn't flash at full height before the next frame
+  st.grow.owner.render();
 });
 for (const d of soundPane.querySelectorAll(".devs button")) d.addEventListener("click", () => {
-  for (const o of d.parentElement.children) o.setAttribute("aria-pressed", o === d);
+  const list = d.parentElement, was = list.querySelector('[aria-pressed="true"]');
+  for (const o of list.querySelectorAll("button")) o.setAttribute("aria-pressed", o === d);
   d.closest(".card").querySelector(".dn").textContent = d.textContent;
+  if (was !== d) popCheck(list, d);
 });
 /* Each app's output button opens a menu of the outputs, with Default Output first */
 const OUTPUTS = ["", "MacBook Pro Speakers", "AirPods Pro", "Studio Display"];
@@ -257,6 +586,43 @@ for (const b of soundPane.querySelectorAll(".rb.to")) b.addEventListener("click"
     b.ariaLabel = `Output for ${app.dataset.app}: ${out || "Default Output"}`;
   }, out === (app.dataset.out || "")]), b);
 });
+/* Presses: a pressed control sinks and springs back on release, on cancel and when the pointer leaves; with reduced
+   motion it dims instead. A keyboard activation is a plain click and doesn't sink. The depth is how far the control's
+   scale drops. */
+const PRESSES = [
+  [".rb, .chev, .play", 0.14],
+  ["#bar .w[data-pop], #bar .more, #bar .wsi", 0.06],
+  [".devs button", 0.02],
+];
+if (SP) {
+  const sinks = new WeakMap();
+  const sinkOf = (el, depth) => {
+    if (!sinks.has(el)) {
+      const owner = { render() {
+        const down = sink.value > 0.0005 ? sink.value : 0, reduced = SP.reduced();
+        el.style.scale = down && !reduced ? String(1 - depth * down) : "";
+        el.style.opacity = down && reduced ? String(1 - 0.3 * down) : "";
+      } };
+      const sink = new SP.Spring(owner, 0, "press", 0.002);
+      sinks.set(el, sink);
+    }
+    return sinks.get(el);
+  };
+  document.addEventListener("pointerdown", e => {
+    if (e.button || !(e.target instanceof Element)) return;
+    for (const [selector, depth] of PRESSES) {
+      const el = e.target.closest(selector);
+      if (!el || el.disabled) continue;
+      const sink = sinkOf(el, depth), release = () => {
+        for (const t of ["pointerup", "pointercancel", "pointerleave"]) el.removeEventListener(t, release);
+        sink.to(0);
+      };
+      sink.to(1);
+      for (const t of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(t, release);
+      return;
+    }
+  });
+}
 /* The app's menus change its width, and a new theme the bar's height: the ball game measures the bar again once they settle */
 bar.addEventListener("transitionend", e => { if ((e.propertyName === "grid-template-columns" || e.target === bar && e.propertyName === "height") && !editing) sendBar(); });
 
