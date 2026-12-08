@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// The command palette's sources: what each offers now, for the app that was in front when it opened.
 @MainActor
@@ -82,7 +83,73 @@ enum PaletteSources {
                                                  symbol: "rectangle.and.pencil.and.ellipsis", keywords: ["edit bar", "arrange widgets"])) { [weak store] in
                 store?.barEditing.toggle()
             },
-        ] + shelf()
+        ] + shelf() + clipboardCommands()
+    }
+
+    /// The ids of the commands `clipboardCommands` lists.
+    static let clipboardCommandIDs: Set = ["stablebar:clipboard", "stablebar:clearClipboard"]
+
+    /// `entries` with the clipboard history's commands swapped for `current`, since they change while the palette is
+    /// open: where they're listed, or after the rest when they aren't, such as after the history was turned off and on.
+    static func replacingClipboardCommands(in entries: [PaletteEntry], with current: [PaletteEntry]) -> [PaletteEntry] {
+        let index = entries.firstIndex { clipboardCommandIDs.contains($0.command.id) }
+        var kept = entries.filter { !clipboardCommandIDs.contains($0.command.id) }
+        kept.insert(contentsOf: current, at: min(index ?? kept.count, kept.count))
+        return kept
+    }
+
+    /// The commands that open and clear the clipboard history; while the screen is shared, only the first, without a count.
+    static func clipboardCommands(_ history: ClipboardHistory = .shared, sharing: Bool = Autopilot.shared.screenSharing) -> [PaletteEntry] {
+        guard history.machine.mode != .off else { return [] }
+        let shown = !sharing && !history.entries.isEmpty
+        var entries = [
+            PaletteEntry(command: PaletteCommand(id: "stablebar:clipboard", title: "Clipboard History", kind: .stableBar,
+                                                 subtitle: shown ? "\(history.entries.count) \(history.entries.count == 1 ? "copy" : "copies")" : nil, symbol: "doc.on.clipboard",
+                                                 keywords: ["paste", "copied"])) {
+                CommandPalette.shared.open(.clipboard)
+            },
+        ]
+        if shown { entries.append(clearClipboard(history)) }
+        return entries
+    }
+
+    private static func clearClipboard(_ history: ClipboardHistory) -> PaletteEntry {
+        PaletteEntry(command: PaletteCommand(id: "stablebar:clearClipboard", title: "Clear Clipboard History", kind: .stableBar,
+                                             symbol: "clear", keywords: ["forget", "copied"])) {
+            history.clear()
+            FeedbackToast.shared.show("Clipboard history cleared", symbol: "doc.on.clipboard", tone: .neutral)
+        }
+    }
+
+    /// The clipboard history, newest first, for the palette's clipboard scope; nothing while the screen is shared.
+    static func clipboard(_ history: ClipboardHistory = .shared, sharing: Bool = Autopilot.shared.screenSharing) -> [PaletteEntry] {
+        history.expire()
+        guard history.machine.mode != .off, !sharing else { return [] }
+        var entries: [PaletteEntry] = []
+        if history.machine.mode == .needsAccess {
+            entries.append(PaletteEntry(command: PaletteCommand(id: "clipboard:access", title: "Allow StableBar to Read What You Copy", kind: .stableBar,
+                                                                subtitle: "Privacy & Security › Paste from Other Apps", symbol: "hand.raised")) {
+                NSWorkspace.shared.open(ClipboardHistory.privacyPane)
+            })
+        }
+        entries += history.entries.map { entry in
+            let when = entry.date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
+            let (title, details, keywords): (String, [String?], [String]) = switch entry.content {
+            case let .text(text):
+                (ClipboardPreview.title(text), [entry.appName, when, ClipboardPreview.lines(text)], [text])
+            case let .image(image):
+                ("Image, \(image.width) × \(image.height)",
+                 [entry.appName, when, (UTType(image.type)?.preferredFilenameExtension?.uppercased() ?? "Image") + ", "
+                    + ByteCountFormatter.string(fromByteCount: Int64(image.data.count), countStyle: .file)],
+                 ["image", "picture", "screenshot"] + [entry.appName].compactMap { $0 })
+            }
+            var command = PaletteCommand(id: "clipboard:\(entry.id)", title: title, kind: .clipboard,
+                                         subtitle: details.compactMap { $0 }.joined(separator: " · "), keywords: keywords, appIcon: entry.app)
+            command.clipboardImage = entry.image == nil ? nil : entry.id
+            return PaletteEntry(command: command) { history.paste(entry.id) }
+        }
+        if !history.entries.isEmpty { entries.append(clearClipboard(history)) }
+        return entries
     }
 
     private static func shelf() -> [PaletteEntry] {

@@ -18,6 +18,26 @@ Open it with the shortcut you set, a modifier key pressed twice, **Command Palet
 
 Set the shortcut, the double press and the limit in **Settings → Labs → Command palette**. Click the shortcut field and press the keys to record one; **Escape** stops recording and **Delete** removes the shortcut.
 
+### Clipboard history
+
+The palette can keep the text and images you copy and paste them again. Open the history with its own shortcut or double press, **Clipboard History** in the palette, or `StableBar --palette --clipboard`. The newest copy comes first, an image with a thumbnail and its size; type words found anywhere in a copy to narrow the list, or `image` for the images, and **Return** or a click pastes the copy into the app you were in. Pasting presses ⌘V for you, which needs **Accessibility** access; without it the copy is put on the clipboard for you to paste. **Clear Clipboard History** forgets every copy.
+
+```json
+{ "commandPalette": { "clipboard": { "enabled": true, "hotkey": "cmd+shift+v", "doublePress": "right opt",
+                                     "limit": 50, "hours": 24, "ignoreApps": ["com.tinyspeck.slackmacgap"] } } }
+```
+
+- `enabled` turns the history on; it's off when omitted.
+- `hotkey` and `doublePress` open the history, written as the palette's own are. A double press of a key the palette's own `doublePress` already takes opens the palette only, and Settings says so.
+- `limit` is the most copies it keeps, 5 to 500, and `hours` how long it keeps each, 1 to 168.
+- `ignoreApps` lists the bundle identifiers of apps whose copies it leaves out.
+
+The history keeps text and images, in memory: quitting StableBar, locking the screen or putting the Mac to sleep forgets it, and nothing is written to disk. An image, such as a screenshot or a browser's **Copy Image**, is kept as it was copied, up to 50 MB and 64 megapixels, and the oldest images go once they take 256 MB together. A copy with text beside its image, such as cells from a spreadsheet, is kept as text, and a file copied in Finder as its name. It leaves out what you copy from a password manager, such as Passwords, 1Password, Bitwarden or KeePassXC, what an app marks as secret or one-time, and what you copy while macOS's secure input is on, such as while you type a password. A terminal with **Secure Keyboard Entry** turned on keeps secure input on, so its copies aren't kept either. macOS doesn't say which app made a copy, so the history checks twice a second and counts every app in front in between: a copy is left out when any of them is an app it leaves out, and shows no app's name when there were several. For the same reason, what's on the clipboard when the history starts isn't kept. While you've told [Autopilot](autopilot.md) that your screen is shared, such as with `StableBar --sharing on`, the history shows nothing, even when it's already open, and the palette doesn't say how many copies it holds or offer to clear them.
+
+On macOS 15.4 and later, macOS can ask before an app reads what another app copied; earlier versions don't ask. Until StableBar has a setting in **System Settings → Privacy & Security → Paste from Other Apps**, macOS may ask once, as the history first reads a copy. While that setting asks every time or denies StableBar, the history reads nothing and keeps no new copies; those it already kept stay until you clear them, they expire or it forgets them as above. StableBar tells you once, and Settings and the history show a button that opens that pane, where you choose **Always Allow** for StableBar. Once you do, the history keeps what's on the clipboard and what you copy next.
+
+Turn the history on and set its shortcut, double press, limits and ignored apps in **Settings → Labs → Command palette**.
+
 ## Contextual HUD
 
 The **Contextual HUD** widget shows a strip of buttons for the app in front, once it has stayed in front a moment, and takes no room on the bar for other apps. Three strips come built in:
