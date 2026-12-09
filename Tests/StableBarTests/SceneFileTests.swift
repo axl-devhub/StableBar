@@ -368,3 +368,19 @@ func sceneRejectsEmptyOrRepeatedAppearances(appearances: String) throws {
     #expect(throws: (any Error).self) { try scene(#"{"configuration": {}, "draw": "shelf", "dropZone": {"items": [{"file": "a", "text": "b"}]}}"#) }
     #expect(throws: (any Error).self) { try scene(#"{"configuration": {}, "draw": "shelf", "dropZone": {"payload": "video"}}"#) }
 }
+
+@Test func aBarSceneCanShowADragOnItsWay() throws {
+    let file = try scene(#"{"configuration": {}, "draw": "bar", "dropZone": {"approach": 40}}"#)
+    #expect(file.dropZone?.approach == 40)
+    #expect(throws: (any Error).self) { try scene(#"{"configuration": {}, "draw": "bar", "dropZone": {"hover": "shelf"}}"#) }
+    #expect(throws: (any Error).self) { try scene(#"{"configuration": {}, "draw": "shelf", "dropZone": {"approach": 40}}"#) }
+    #expect(throws: (any Error).self) { try scene(#"{"configuration": {}, "draw": "bar", "dropZone": {"approach": 150}}"#) }
+    #expect(throws: (any Error).self) { try scene(#"{"configuration": {}, "draw": "bar", "widget": "time", "dropZone": {"approach": 40}}"#) }
+    for other in [#""payload": "files""#, #""hover": "shelf""#, #""items": []"#, #""tab": "floating""#] {
+        #expect(throws: (any Error).self) { try scene(#"{"configuration": {}, "draw": "bar", "dropZone": {"approach": 40, "# + other + "}}") }
+    }
+    let attached = try SceneFile.read(repository.appending(path: "scenes/drop-zone-bulge.json"))
+    #expect(attached.draw == .bar && attached.dropZone?.approach != nil)
+    let detached = try SceneFile.read(repository.appending(path: "scenes/drop-zone-bulge-detached.json"))
+    #expect(detached.draw == .bar && detached.dropZone?.approach != nil)
+}
