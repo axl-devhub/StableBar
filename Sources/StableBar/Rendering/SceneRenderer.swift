@@ -495,8 +495,13 @@ enum SceneRenderer {
             palette.showSample(sample.commands.enumerated().map { index, command in
                 PaletteCommand(id: "scene:\(index)", title: command.title, kind: command.kind, path: command.path, subtitle: command.subtitle,
                                shortcut: command.shortcut, symbol: command.symbol, isEnabled: command.enabled)
-            }, query: sample.query)
-            try await OffscreenSnapshot.write(CommandPaletteView(palette: palette, focusOnAppear: false).padding(24).background { backdrop(wallpaper, dark: dark) },
+            }, query: sample.query, look: PaletteLook(store.configuration, on: ScreenKind(Self.display),
+                                                       mode: store.barPresentation.modePresentation(on: ScreenKind(Self.display))))
+            // The palette wears the theme's own light or dark, as its panel does on screen; the wallpaper stays the scene's.
+            let paletteScheme = palette.look.appearance?.colorScheme ?? (dark ? .dark : .light)
+            try await OffscreenSnapshot.write(CommandPaletteView(palette: palette, focusOnAppear: false, insetsForMotion: false)
+                                                .environment(\.colorScheme, paletteScheme)
+                                                .padding(24).background { backdrop(wallpaper, dark: dark) },
                                               size: NSSize(width: CGFloat(scene.width ?? CommandPalettePanel.size.width + 48),
                                                            height: CGFloat(scene.height ?? CommandPalettePanel.size.height + 48)),
                                               dark: dark, to: url)
