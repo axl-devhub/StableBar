@@ -29,6 +29,9 @@ final class ContextualHUD {
     @ObservationIgnored private var categories: [String: String] = [:]
     @ObservationIgnored private var microphone: AudioMonitor?
     @ObservationIgnored private var camera: CameraMonitor?
+    @ObservationIgnored private var privacyReadTask: Task<Void, Never>?
+    @ObservationIgnored private var privacyReadPending = false
+    @ObservationIgnored private var privacyGeneration = 0
 
     var strip: ContextualHUDStrip? { machine.strip }
 
@@ -97,6 +100,10 @@ final class ContextualHUD {
 
     private func watchPrivacy(_ watches: Bool) {
         guard watches else {
+            privacyGeneration += 1
+            privacyReadPending = false
+            privacyReadTask?.cancel()
+            privacyReadTask = nil
             microphone?.stop()
             camera?.stop()
             microphone = nil
@@ -124,17 +131,43 @@ final class ContextualHUD {
 
     /// A read that fails keeps what the last one found, rather than showing a device off that may be on.
     private func readPrivacy() {
-        let fields = (try? microphone?.read())?.fields
-        if let fields {
-            let inUse = fields["inUse"] == "true", muted = fields["muted"] == "true"
-            if inUse != microphoneInUse { microphoneInUse = inUse }
-            if muted != inputMuted { inputMuted = muted }
+        guard microphone != nil || camera != nil else { return }
+        if privacyReadTask != nil {
+            privacyReadPending = true
+            return
         }
-        if (fields?["inUse"] == "true") != recordingSeen {
-            recordingSeen.toggle()
-            followStrip()
+        let taskGeneration = privacyGeneration
+        privacyReadTask = Task { [weak self] in
+            while let self, !Task.isCancelled, self.privacyGeneration == taskGeneration {
+                self.privacyReadPending = false
+                let mic = self.microphone
+                let cam = self.camera
+                guard mic != nil || cam != nil else { break }
+                let result = try? await BlockingWork.run { () -> (mic: (inUse: Bool, muted: Bool?)?, camera: Bool?) in
+                    let micStatus = try? mic?.readInputStatus()
+                    let camInUse = try? cam?.inUse()
+                    return (micStatus, camInUse)
+                }
+                guard !Task.isCancelled, self.privacyGeneration == taskGeneration else { break }
+                if let result {
+                    if let status = result.mic {
+                        if status.inUse != self.microphoneInUse { self.microphoneInUse = status.inUse }
+                        let muted = status.muted == true
+                        if muted != self.inputMuted { self.inputMuted = muted }
+                    }
+                    let micInUse = result.mic?.inUse == true
+                    if micInUse != self.recordingSeen {
+                        self.recordingSeen = micInUse
+                        self.followStrip()
+                    }
+                    if let camera = result.camera, camera != self.cameraInUse { self.cameraInUse = camera }
+                }
+                if !self.privacyReadPending { break }
+            }
+            if let self, self.privacyGeneration == taskGeneration {
+                self.privacyReadTask = nil
+            }
         }
-        if let camera = try? camera?.inUse(), camera != cameraInUse { cameraInUse = camera }
     }
 
     /// Starts what the strip's buttons show, for the app in front, and stops the rest. The microphone meter listens only
