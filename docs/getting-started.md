@@ -102,6 +102,8 @@ In JSON, `bar.revealOnHover` takes the same [display selectors](layout.md#displa
 
 Hover-revealed bars overlay windows. StableBar’s clearance leaves those displays alone, and a gap set in an external window manager still applies. The macOS menu bar has its own [reveal behavior](#hide-the-native-menu-bar).
 
+With OmniWM, use the [hover toggle example](../examples/omniwm-hover/README.md) to make room for an always-visible bar and return the space to tiled windows when you switch back to hover reveal.
+
 ## Share your bar
 
 Choose **Share My Bar…** in the bar's right-click menu or the menu-bar icon's menu, or the button above the bar's preview in **Settings → Widgets**, to share your bar. The right-click menu uses that screen's bar; the menu-bar icon uses the screen under the pointer, and Settings the screen it shows. As with Settings, StableBar appears in the Dock while the panel is open, and clicking its Dock icon brings the panel back when Settings isn't open. The panel has no title bar and floats above other windows: drag its background to move it, and close it with **×** at the top right, Esc or ⌘W. A larger panel shows a larger preview, over a blur of the image. It makes an image of your bar for social media: the bar as it is now, with its real data and the time, at its place over your desktop wallpaper. With [Liquid Glass](themes.md#liquid-glass) on, the bar's glass shows a blur of the wallpaper behind it, with a light edge, as on screen. It needs no screen-recording permission.
