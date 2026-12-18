@@ -71,7 +71,7 @@ import Testing
         #expect(monitor.bar.maxY == screen.maxY - 24)
         #expect(state.handle(.moved(CGPoint(x: -200, y: screen.maxY))) == [])
         #expect(state.handle(.moved(CGPoint(x: -200, y: 1080))) == [])
-        #expect(state.handle(.moved(CGPoint(x: -200, y: 1050))) == [])
+        #expect(state.handle(.moved(CGPoint(x: -200, y: 1028))) == [])
         #expect(state.handle(.moved(away)) == [.wait(0.15)])
         #expect(state.handle(.moved(CGPoint(x: -200, y: 1050))) == [.cancelWait])
         #expect(state.handle(.moved(away)) == [.wait(0.15)])
@@ -110,8 +110,8 @@ import Testing
         #expect(!target.reaches(CGPoint(x: -200, y: 200), revealed: false))
         #expect(target.reaches(CGPoint(x: -200, y: 201), revealed: false))
         #expect(target.reaches(CGPoint(x: -200, y: 208), revealed: true))
-        #expect(target.reaches(CGPoint(x: -200, y: 244), revealed: true))
-        #expect(!target.reaches(CGPoint(x: -200, y: 245), revealed: true))
+        #expect(target.reaches(CGPoint(x: -200, y: 260), revealed: true))
+        #expect(!target.reaches(CGPoint(x: -200, y: 261), revealed: true))
     }
 
     @Test func focusAndPopupsRevealWithoutMouseMovementAndHoldIndependently() {
