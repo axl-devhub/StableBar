@@ -370,9 +370,10 @@ struct AppearanceView: View {
                 bar.number("Offset from bottom", "offset", default: 0, in: 0...200,
                            hint: "Counts from the bottom edge of the display, under the Dock if it shows there.")
             }
-            bar.toggle("Show on full-screen apps", "showOnFullScreen", default: false,
-                       hint: "Keeps the bar over apps in full screen, on their Spaces or over a slide show, at the app’s edge. Off, the bar stays on the desktop.")
-            if screen == nil { hoverRevealRow(bar) }
+            if screen != nil || editor.editingProfile != nil {
+                if screen == nil { bar.autoHideStableBar() }
+                bar.showOnFullScreen()
+            }
         }
         lookGroup("Background", paths: [style.path]) {
             LightDarkHeader()
@@ -397,30 +398,6 @@ struct AppearanceView: View {
             divider.color("Color", "background")
             divider.number("Width", "width", default: 1, in: 0...6, step: 0.5)
             divider.number("Height", "height", default: 16, in: 0...100, slider: true)
-        }
-    }
-
-    private func hoverRevealRow(_ bar: StyleFields) -> some View {
-        let key = "revealOnHover"
-        var options: [(title: String, value: ConfigurationValue)] = [
-            ("Off", .array([])), ("All displays", .string("all")), ("External displays", .string("external"))
-        ]
-        options += ScreenKind.allCases.map { ($0.title, .string($0.selection)) }
-        options += NSScreen.screens.enumerated().compactMap { index, screen in
-            guard let uuid = screen.displayUUID else { return nil }
-            let title = "\(screen.localizedName) (\(index + 1))"
-            return (title, .object(["displays": .array([.string(uuid.uuidString)])]))
-        }
-        return bar.row("Auto-hide StableBar", key, hint: "Pause at the edge for StableBar. With Accessibility access, keep pushing up to show the hidden macOS menu bar.") { _ in
-            let saved = bar.property(key).editingValue
-            let value = saved == .null ? .array([]) : saved ?? .array([])
-            let title = options.first { $0.value == value }?.title ?? "Custom displays"
-            SettingsMenu(title: "Auto-hide StableBar", selectedTitle: title) {
-                ForEach(options.indices, id: \.self) { index in
-                    let option = options[index]
-                    Button(option.title) { bar.set([key: option.value]) }
-                }
-            }
         }
     }
 

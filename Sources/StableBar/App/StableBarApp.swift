@@ -651,15 +651,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 panel.selectNextKeyView(nil)
             }
             visibleFrames[id] = screen.visibleFrame
-            if !autoHide, let clearance = clearanceDisplay(frame: screen.frame, visibleFrame: screen.visibleFrame,
-                                                           display: display, desktopTop: screens[0].frame.maxY) {
+            if var clearance = clearanceDisplay(frame: screen.frame, visibleFrame: screen.visibleFrame,
+                                                display: display, desktopTop: screens[0].frame.maxY) {
+                clearance.autoHides = autoHide
                 clearanceDisplays.append(clearance)
             }
         }
         menuBarStrip.update(panels: panels)
         editingControls.update(store: store, bars: panels, visibleFrames: visibleFrames)
-        store.windowClearance.update(windows: !clearanceDisplays.isEmpty && store.configurationStore.clearanceConfiguration?.bar.keepWindowsClear == true,
-                                     notifications: !clearanceDisplays.isEmpty && store.configurationStore.clearanceConfiguration?.bar.keepNotificationsClear == true,
+        let reservesSpace = clearanceDisplays.contains { !$0.autoHides }
+        store.windowClearance.update(windows: reservesSpace && store.configurationStore.clearanceConfiguration?.bar.keepWindowsClear == true,
+                                     notifications: reservesSpace && store.configurationStore.clearanceConfiguration?.bar.keepNotificationsClear == true,
                                      displays: clearanceDisplays)
         store.menuBarDelay.update(milliseconds: config.bar.menuBarRevealDelay, menuBars: menuBars, pushBars: pushBars)
         store.appMenu.hidesMenuBar = config.bar.hideMenuBar

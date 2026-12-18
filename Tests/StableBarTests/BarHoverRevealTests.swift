@@ -23,15 +23,25 @@ import Testing
         #expect(state.handle(.moved(pointer)) == [.wait(0.07)])
         #expect(hover.move(top, now: 0.06, deltaY: -80, push: { _ in true }) == held)
         #expect(state.handle(.elapsed(pointer)) == [.reveal])
+        #expect(hover.move(top, now: 0.18, deltaY: -40, push: { _ in true }) == held)
         #expect(hover.deadline == nil)
         #expect(hover.reveal(held, now: 60) == nil)
         let sideways = CGPoint(x: -180, y: held.y)
         #expect(hover.move(sideways, now: 61, push: { _ in true }) == sideways)
-        #expect(hover.move(top, now: 62, deltaY: -9, push: { _ in true }) == held)
-        #expect(hover.move(held, now: 62.01, deltaY: -7, push: { _ in true }) == top)
+        #expect(hover.move(top, now: 62, deltaY: -16, push: { _ in true }) == held)
+        #expect(hover.move(held, now: 62.01, deltaY: -12, push: { _ in true }) == top)
         #expect(hover.move(top, now: 63, push: { _ in true }) == top)
         _ = hover.move(CGPoint(x: -200, y: 50), now: 64)
         #expect(hover.move(top, now: 65, deltaY: -100, push: { _ in true }) == held)
+    }
+
+    @Test func separateNudgesDoNotAddUpToOnePush() {
+        var state = MenuBarReveal()
+        #expect(state.handle(.push(at: 0, deltaY: -100)) == [.hold])
+        #expect(state.handle(.push(at: 0.3, deltaY: -18)) == [.hold])
+        #expect(state.handle(.push(at: 0.39, deltaY: 0)) == [.hold])
+        #expect(state.handle(.push(at: 0.45, deltaY: -14)) == [.hold])
+        #expect(state.handle(.push(at: 0.48, deltaY: -14)) == [.reveal])
     }
 
     @Test func leavingTheEdgeClearsThePushAndOtherDisplaysKeepTheirDelay() {
@@ -42,10 +52,10 @@ import Testing
         let held = CGPoint(x: -200, y: -194)
         let selected: (Int) -> Bool = { $0 == 1 }
         #expect(hover.move(top, now: 0, push: selected) == held)
-        #expect(hover.move(top, now: 0.2, deltaY: -12, push: selected) == held)
-        _ = hover.move(CGPoint(x: -200, y: -185), now: 0.3, push: selected)
-        #expect(hover.move(top, now: 0.4, deltaY: -9, push: selected) == held)
-        #expect(hover.move(top, now: 0.6, deltaY: -9, push: selected) == held)
+        #expect(hover.move(top, now: 0.3, deltaY: -20, push: selected) == held)
+        _ = hover.move(CGPoint(x: -200, y: -185), now: 0.31, push: selected)
+        #expect(hover.move(top, now: 0.32, deltaY: -12, push: selected) == held)
+        #expect(hover.move(top, now: 0.6, deltaY: -12, push: selected) == held)
         let primary = CGPoint(x: 400, y: 0)
         let waiting = hover.move(primary, now: 1, deltaY: -30, push: selected)
         #expect(waiting.y == 6)

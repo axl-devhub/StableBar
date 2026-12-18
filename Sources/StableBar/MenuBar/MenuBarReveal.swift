@@ -4,7 +4,8 @@ struct MenuBarReveal: StateMachine {
     enum Mode: Equatable {
         case idle
         case waiting(until: TimeInterval)
-        case pushing(since: TimeInterval, distance: Int64)
+        case arrived(at: TimeInterval)
+        case pushing(lastMove: TimeInterval, distance: Int64)
         case revealed
     }
 
@@ -42,15 +43,22 @@ struct MenuBarReveal: StateMachine {
             mode = .revealed
             return []
         case let .push(now, deltaY):
-            guard mode != .revealed else { return [] }
-            guard case let .pushing(since, distance) = mode else {
-                mode = .pushing(since: now, distance: 0)
+            let distance: Int64
+            switch mode {
+            case .revealed: return []
+            case .idle, .waiting:
+                mode = .arrived(at: now)
                 return [.hold]
+            case let .arrived(at):
+                guard now - at >= 0.22 else { return [.hold] }
+                distance = 0
+            case let .pushing(lastMove, previous):
+                distance = now - lastMove < 0.12 ? previous : 0
             }
-            guard now - since >= 0.16 else { return [.hold] }
+            guard deltaY != 0 else { return [.hold] }
             let pushed = max(0, distance - deltaY)
-            if pushed < 16 {
-                mode = .pushing(since: since, distance: pushed)
+            if pushed < 28 {
+                mode = .pushing(lastMove: now, distance: pushed)
                 return [.hold]
             }
             mode = .revealed

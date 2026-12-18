@@ -80,7 +80,7 @@ With `"position": "bottom"` (**Edge → Bottom** in **Settings → Appearance �
 
 ## Full-screen apps
 
-The bar hides on the Space of an app in native full screen (its green button or ⌃⌘F). It also steps aside, with the popups pinned there, on a display that an app covers whole while it hides the menu bar, as a PowerPoint slide show or a game does without a Space of its own, and comes back when that app gives the display back or another app comes to the front. To keep it there, with its popups and tooltips, turn on **Show on full-screen apps** in **Settings → Appearance → Bar**, or set `bar.showOnFullScreen` to `true`. A [kind of screen](layout.md#screen-setups) can set it in its own `bar`.
+The bar hides on the Space of an app in native full screen (its green button or ⌃⌘F). It also steps aside, with the popups pinned there, on a display that an app covers whole while it hides the menu bar, as a PowerPoint slide show or a game does without a Space of its own, and comes back when that app gives the display back or another app comes to the front. To keep it there, with its popups and tooltips, turn on **Show on full-screen apps** in **Settings → General → Bar visibility**, or set `bar.showOnFullScreen` to `true`. To override it for a [kind of screen](layout.md#screen-setups), select that screen under **Editing** in **Appearance → Bar**.
 
 The bar then sits where it does on the desktop, over the edge of the full-screen app, which doesn't make room for it. On a display with a notch, an app in full screen starts below the notch: a bar on the top edge no taller than the notch fits in the band above it. On macOS 27 the bar sits over the black strip macOS keeps there for its hidden menu bar, and macOS shows its menu bar while the pointer rests anywhere on that band, so also on the bar, which stays over it; push the pointer against the top edge to bring the menu bar over the bar until it hides again. A [reveal delay](#delay-the-native-menu-bar) holds back only that push, not the rest on the band. macOS hides the menu bar on full-screen Spaces, but a bar set **Below the menu bar** keeps its place under it, so the top of the app shows above the bar. Window clearance leaves full-screen windows alone.
 
@@ -98,13 +98,13 @@ The bar shows only when neither **Hide Bar** nor the configuration hides it, so 
 
 ## Auto-hide StableBar
 
-In **Settings → Appearance**, choose **All screens** under **Editing**, then **Bar → Position → Auto-hide StableBar**. Choose a display or a kind of display. Pause at its top or bottom edge to show the bar. On stacked displays, pause just inside the edge. Crossing it quickly leaves the bar hidden.
+Under **Settings → General → Bar visibility → Auto-hide StableBar**, choose a display or a kind of display. Pause at its top or bottom edge to show the bar. On stacked displays, pause just inside the edge. Crossing it quickly leaves the bar hidden.
 
-When macOS automatically hides its menu bar, pause at the top edge for StableBar. Keep pushing up to bring down the macOS menu bar. You can rest the pointer or move sideways along StableBar for as long as you like. Moving away resets the gesture. On these displays, the push replaces the [reveal delay](#delay-the-native-menu-bar). Dragging still reaches macOS directly.
+When macOS automatically hides its menu bar, pause at the top edge for StableBar. Keep pushing up in one motion to bring down the macOS menu bar. Separate small nudges don’t add up. You can rest the pointer or move sideways along StableBar for as long as you like. Moving away resets the gesture. On these displays, the push replaces the [reveal delay](#delay-the-native-menu-bar). Dragging still reaches macOS directly.
 
 The push needs **Accessibility** access (**Device Control and Data Access** on macOS 27). Without access, StableBar leaves a row for the macOS menu bar. [Always hide](#hide-the-native-menu-bar) keeps the macOS menu bar hidden even when you push up.
 
-Move away to hide the bar. It stays up while you use a menu, popup, keyboard focus or theme preview. Editing shows all bars. `--focus` and `--popup ID --open` can reveal a hidden bar. Its widgets keep running, and window and notification clearance leaves that display alone. Gaps set by a window manager still apply.
+Move away to hide the bar. It stays up while you use a menu, popup, keyboard focus or theme preview. Editing shows all bars. `--focus` and `--popup ID --open` can reveal a hidden bar. Widgets keep running. The bar appears over windows without [moving them](#keeping-windows-clear-of-the-bar).
 
 **Off** disables auto-hide. **Hide Bar**, `bar.hidden` and [full-screen behavior](#full-screen-apps) still apply.
 
@@ -165,6 +165,8 @@ On macOS 27, while the menu bar hides automatically, a display with a notch show
 Without it, the menu bar shows on hover as usual. StableBar makes it invisible only while its [Control Center and Menu bar items](widgets.md#menu-bar-items) widgets open an item, and shows it again once the item closes.
 
 ## Keeping windows clear of the bar
+
+On displays where [StableBar auto-hides](#auto-hide-stablebar), windows and notifications can use the whole display. Showing the bar doesn’t move them. Your clearance settings still apply on other displays and resume when you turn off auto-hide. Windows moved earlier stay where they are. A window manager’s own gaps still apply.
 
 macOS provides no public API for a custom bar to reserve screen space. Without a tiling window manager, enable **Settings → General → Windows and notifications → Keep windows clear of the bar** (`bar.keepWindowsClear`, off by default; setup turns it on when no window manager runs) and allow StableBar in **System Settings → Privacy & Security → Accessibility** (**Device Control and Data Access** from macOS 27). StableBar then moves overlapping ordinary windows below the bar, or above a bar at the bottom, and reduces their height when needed to keep them clear of the Dock and the menu bar. It follows each display's bar height, offset and scale, and waits until you finish dragging before adjusting a window, including when you drag it back to a position StableBar already corrected. A window that macOS fills from a double-click on its title bar moves clear of the bar about a second after it fills, because macOS undoes changes to it at first. See [the window clearance example](../examples/window-clearance/config.json).
 

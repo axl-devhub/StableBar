@@ -90,7 +90,7 @@ struct MenuBarHover {
 }
 
 @MainActor
-final class MenuBarDelay {
+final class MenuBarDelay: NSObject {
     private var hover = MenuBarHover(milliseconds: 0, menuBars: [])
     private var pushBars: [Int: BarHover] = [:]
     private var tap: CFMachPort?
@@ -108,6 +108,9 @@ final class MenuBarDelay {
         }
         guard milliseconds > 0 || needsPush else { stop(); return }
         if permissionTimer == nil {
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(menuTrackingChanged), name: NSMenu.didBeginTrackingNotification, object: nil)
+            center.addObserver(self, selector: #selector(menuTrackingChanged), name: NSMenu.didEndTrackingNotification, object: nil)
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshAccess() }
             }
@@ -116,6 +119,13 @@ final class MenuBarDelay {
             RunLoop.main.add(timer, forMode: .common)
         }
         refreshAccess()
+    }
+
+    @objc private func menuTrackingChanged(_ notification: Notification) {
+        guard let tap else { return }
+        let tracking = notification.name == NSMenu.didBeginTrackingNotification
+        if tracking { cancelReveal() }
+        CGEvent.tapEnable(tap: tap, enable: !tracking)
     }
 
     private func refreshAccess() {
@@ -146,10 +156,12 @@ final class MenuBarDelay {
 
     private func move(_ event: CGEvent) {
         let previous = hover.deadline
-        event.location = hover.move(event.location, now: ProcessInfo.processInfo.systemUptime,
-                                    deltaY: event.getIntegerValueField(.mouseEventDeltaY)) { index in
+        let point = event.location
+        let destination = hover.move(point, now: ProcessInfo.processInfo.systemUptime,
+                                     deltaY: event.getIntegerValueField(.mouseEventDeltaY)) { index in
             pushBars[index]?.isOnActiveSpace == true
         }
+        if destination != point { event.location = destination }
         if previous != hover.deadline {
             revealTimer?.invalidate()
             revealTimer = nil
@@ -185,6 +197,7 @@ final class MenuBarDelay {
     }
 
     func stop() {
+        NotificationCenter.default.removeObserver(self)
         permissionTimer?.invalidate()
         permissionTimer = nil
         removeTap()
