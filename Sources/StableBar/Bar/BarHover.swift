@@ -8,6 +8,7 @@ final class BarHover: NSObject {
     private var timer: Timer?
     private var localMonitor: Any?
     private var globalMonitor: Any?
+    var isOnActiveSpace: Bool { panel?.isOnActiveSpace == true }
 
     init(panel: BarPanel, target: BarHoverStateMachine.Target) {
         self.panel = panel

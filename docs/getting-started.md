@@ -100,7 +100,9 @@ The bar shows only when neither **Hide Bar** nor the configuration hides it, so 
 
 In **Settings → Appearance**, choose **All screens** under **Editing**, then **Bar → Position → Auto-hide StableBar**. Choose a display or a kind of display. Pause at its top or bottom edge to show the bar. On stacked displays, pause just inside the edge. Crossing it quickly leaves the bar hidden.
 
-At the top, StableBar leaves room for the macOS menu bar, even while it’s hidden. You can stop just short of the edge to reach StableBar or go all the way to the edge for macOS. A [reveal delay](#delay-the-native-menu-bar) gives you longer to turn back. With [Always hide](#hide-the-native-menu-bar) on, StableBar uses its usual position.
+When macOS automatically hides its menu bar, pause at the top edge for StableBar. Keep pushing up to bring down the macOS menu bar. You can rest the pointer or move sideways along StableBar for as long as you like. Moving away resets the gesture. On these displays, the push replaces the [reveal delay](#delay-the-native-menu-bar). Dragging still reaches macOS directly.
+
+The push needs **Accessibility** access (**Device Control and Data Access** on macOS 27). Without access, StableBar leaves a row for the macOS menu bar. [Always hide](#hide-the-native-menu-bar) keeps the macOS menu bar hidden even when you push up.
 
 Move away to hide the bar. It stays up while you use a menu, popup, keyboard focus or theme preview. Editing shows all bars. `--focus` and `--popup ID --open` can reveal a hidden bar. Its widgets keep running, and window and notification clearance leaves that display alone. Gaps set by a window manager still apply.
 
@@ -144,7 +146,7 @@ Only an app signed with a Developer ID updates itself, because the update must b
 
 When the macOS menu bar hides automatically, **Settings → General → Native menu bar → Reveal delay** sets how long to hold the pointer at the top edge before it appears. Enter milliseconds: `1000` is one second, `2000` is two, and `3000` is three. `0`, the default, adds no delay. Allow StableBar in **System Settings → Privacy & Security → Accessibility** (**Device Control and Data Access** from macOS 27).
 
-StableBar holds mouse movement six points below each display's top edge until the delay expires, out of reach of the band where macOS 27 reveals the menu bar by itself. Moving away cancels the wait. Drag events pass through. This works while menu-bar auto-hide is enabled and StableBar is running; turning the delay off or quitting restores normal pointer behavior. The wait is added before macOS's own reveal animation.
+Where [StableBar auto-hides](#auto-hide-stablebar) at the top, push up to show the macOS menu bar instead of waiting. Elsewhere, StableBar holds the pointer six points below the top edge until the delay expires. Moving away cancels the wait. Drag events pass through. The wait comes before macOS's own reveal animation.
 
 Set `bar.menuBarRevealDelay` in JSON, including in an included file or a profile. See the [menu-bar delay example](../examples/menu-bar-delay/config.json):
 

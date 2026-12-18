@@ -29,7 +29,7 @@ struct GeneralSettingsView: View {
                             unset: { editor.change(ConfigurationEdit(action: .unset, properties: ["bar": .object($0)])) })
                         MenuBarAutoHideSettings()
                         bar.number("Reveal delay", "menuBarRevealDelay", default: 0, in: 0...10000, step: 100, unit: "ms",
-                                   hint: "Wait at the top edge before showing the hidden macOS menu bar. 0 adds no delay. Requires Accessibility access.")
+                                   hint: "Wait at the top edge for the macOS menu bar. 0 adds no delay. Where StableBar auto-hides at the top, push up instead. Requires Accessibility access.")
                         bar.toggle("Always hide", "hideMenuBar", default: false,
                                    hint: "Keep the macOS menu bar invisible while StableBar runs, even at the top edge.")
                     }
@@ -189,7 +189,7 @@ struct GeneralSettingsView: View {
         var permissions = store.registry.permissions(for: store.configuration)
         if store.configuration?.bar.keepWindowsClear == true
             || (macOSVersion.supportsNotificationClearance && store.configuration?.bar.keepNotificationsClear == true)
-            || (store.configuration?.bar.menuBarRevealDelay ?? 0) > 0 {
+            || (store.configuration?.bar.menuBarRevealDelay ?? 0) > 0 || store.menuBarDelay.needsPush {
             permissions.removeAll { $0.privacyPane == SourcePermission.accessibility.privacyPane }
             permissions.append(SourcePermission(title: "Accessibility",
                 detail: "StableBar needs access to move windows and notifications, show app menus, and delay the native menu bar.",

@@ -12,13 +12,52 @@ import Testing
         return .init(screen: screen, bar: frame, bottom: false)
     }
 
-    @Test func nativeRevealDelayStillReachesTheBarAndItStaysPutWhileTheMenuComesDown() {
-        var delay = MenuBarHover(milliseconds: 1000, menuBars: [CGRect(x: -1440, y: 0, width: 1440, height: 24)])
-        let held = delay.move(CGPoint(x: -200, y: 0), now: 0)
+    @Test(arguments: [0.0, 1000]) func onlyContinuedUpwardMovementRevealsMacOS(delay: Double) {
+        var hover = MenuBarHover(milliseconds: delay, menuBars: [CGRect(x: -1440, y: 0, width: 1440, height: 24)])
+        let top = CGPoint(x: -200, y: 0)
+        let held = hover.move(top, now: 0, deltaY: -100) { _ in true }
         let pointer = CGPoint(x: held.x, y: screen.maxY - held.y)
-        var state = BarHoverStateMachine(target: monitor)
+        let frame = BarSettings().hoverFrame(height: 32, on: screen, menuBar: 0, nativeHeight: 24, canPush: true)
+        #expect(frame.maxY == screen.maxY)
+        var state = BarHoverStateMachine(target: .init(screen: screen, bar: frame, bottom: false))
         #expect(state.handle(.moved(pointer)) == [.wait(0.07)])
+        #expect(hover.move(top, now: 0.06, deltaY: -80, push: { _ in true }) == held)
         #expect(state.handle(.elapsed(pointer)) == [.reveal])
+        #expect(hover.deadline == nil)
+        #expect(hover.reveal(held, now: 60) == nil)
+        let sideways = CGPoint(x: -180, y: held.y)
+        #expect(hover.move(sideways, now: 61, push: { _ in true }) == sideways)
+        #expect(hover.move(top, now: 62, deltaY: -9, push: { _ in true }) == held)
+        #expect(hover.move(held, now: 62.01, deltaY: -7, push: { _ in true }) == top)
+        #expect(hover.move(top, now: 63, push: { _ in true }) == top)
+        _ = hover.move(CGPoint(x: -200, y: 50), now: 64)
+        #expect(hover.move(top, now: 65, deltaY: -100, push: { _ in true }) == held)
+    }
+
+    @Test func leavingTheEdgeClearsThePushAndOtherDisplaysKeepTheirDelay() {
+        let main = CGRect(x: 0, y: 0, width: 1600, height: 24)
+        let other = CGRect(x: -1440, y: -200, width: 1440, height: 24)
+        var hover = MenuBarHover(milliseconds: 1000, menuBars: [main, other])
+        let top = CGPoint(x: -200, y: -200)
+        let held = CGPoint(x: -200, y: -194)
+        let selected: (Int) -> Bool = { $0 == 1 }
+        #expect(hover.move(top, now: 0, push: selected) == held)
+        #expect(hover.move(top, now: 0.2, deltaY: -12, push: selected) == held)
+        _ = hover.move(CGPoint(x: -200, y: -185), now: 0.3, push: selected)
+        #expect(hover.move(top, now: 0.4, deltaY: -9, push: selected) == held)
+        #expect(hover.move(top, now: 0.6, deltaY: -9, push: selected) == held)
+        let primary = CGPoint(x: 400, y: 0)
+        let waiting = hover.move(primary, now: 1, deltaY: -30, push: selected)
+        #expect(waiting.y == 6)
+        #expect(hover.reveal(waiting, now: 2) == primary)
+        #expect(hover.move(top, now: 3, deltaY: -40, push: selected) == held)
+        #expect(hover.deadline == nil)
+    }
+
+    @Test func withoutPointerControlStableBarLeavesRoomForMacOS() {
+        var state = BarHoverStateMachine(target: monitor)
+        #expect(state.handle(.moved(edge)) == [.wait(0.07)])
+        #expect(state.handle(.elapsed(edge)) == [.reveal])
         #expect(monitor.bar.maxY == screen.maxY - 24)
         #expect(state.handle(.moved(CGPoint(x: -200, y: screen.maxY))) == [])
         #expect(state.handle(.moved(CGPoint(x: -200, y: 1080))) == [])
@@ -35,6 +74,7 @@ import Testing
         #expect(bar.hoverFrame(height: 32, on: screen, menuBar: 38, nativeHeight: 24).maxY == 1055)
         bar.belowMenuBar = true
         #expect(bar.hoverFrame(height: 32, on: screen, menuBar: 38, nativeHeight: 24).maxY == 1017)
+        #expect(bar.hoverFrame(height: 32, on: screen, menuBar: 0, nativeHeight: 38, canPush: true).maxY == 1017)
         bar.hideMenuBar = true
         bar.belowMenuBar = false
         bar.offset = 0

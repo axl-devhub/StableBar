@@ -411,7 +411,7 @@ struct AppearanceView: View {
             let title = "\(screen.localizedName) (\(index + 1))"
             return (title, .object(["displays": .array([.string(uuid.uuidString)])]))
         }
-        return bar.row("Auto-hide StableBar", key, hint: "Pause at the screen edge to show the bar. At the top, it leaves room for the macOS menu bar unless Always hide is on.") { _ in
+        return bar.row("Auto-hide StableBar", key, hint: "Pause at the edge for StableBar. With Accessibility access, keep pushing up to show the hidden macOS menu bar.") { _ in
             let saved = bar.property(key).editingValue
             let value = saved == .null ? .array([]) : saved ?? .array([])
             let title = options.first { $0.value == value }?.title ?? "Custom displays"

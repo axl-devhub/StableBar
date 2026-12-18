@@ -346,6 +346,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         if let window = statusItem.button?.window { MenuBarAppearance.shared.watch(window) }
+        store.menuBarDelay.onAccessChange = { [weak self] in
+            Task { @MainActor in self?.updatePanels() }
+        }
         store.onConfigurationChange = { [weak self] in
             guard let self else { return }
             updatePanels()
@@ -530,6 +533,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.popup.close { $0.hasEarlierSpaceBehavior(in: config) }
         let hidden = hidesBar || config.bar.hidden
         let screens = NSScreen.screens
+        let menuBars = screens.map {
+            CGRect(x: $0.frame.minX, y: screens[0].frame.maxY - $0.frame.maxY, width: $0.frame.width,
+                   height: max(NSStatusBar.system.thickness, $0.safeAreaInsets.top))
+        }
+        var pushBars: [Int: BarHover] = [:]
         var clearanceDisplays: [WindowClearanceDisplay] = []
         var visibleFrames: [CGDirectDisplayID: CGRect] = [:]
         let ids = screens.map { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! NSNumber).uint32Value }
@@ -602,8 +610,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let autoHide = bar.revealOnHover.includes(display, uuid: screen.displayUUID, activeID: activeHoverDisplay())
             let frame: CGRect
             if autoHide && !panel.isEditingBar {
+                let menuBar = menuBars[index]
                 frame = bar.hoverFrame(height: geometry.inputHeight, on: screen.frame, menuBar: screen.menuBarHeight,
-                                       nativeHeight: max(NSStatusBar.system.thickness, screen.safeAreaInsets.top))
+                                       nativeHeight: menuBar.height, canPush: store.menuBarDelay.isActive)
                 let target = BarHoverStateMachine.Target(screen: screen.frame, bar: frame, bottom: bar.position == .bottom)
                 if panel.hover == nil {
                     panel.hover = BarHover(panel: panel, target: target)
@@ -612,6 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if themeTrial.bar === panel { panel.hover?.hold(.themeTrial, true) }
                 }
                 panel.hover?.update(target)
+                if bar.position == .top && !bar.hideMenuBar { pushBars[index] = panel.hover }
             } else {
                 panel.hover = nil
                 frame = bar.frame(height: geometry.inputHeight, on: screen.frame, menuBar: screen.menuBarHeight)
@@ -651,10 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.windowClearance.update(windows: !clearanceDisplays.isEmpty && store.configurationStore.clearanceConfiguration?.bar.keepWindowsClear == true,
                                      notifications: !clearanceDisplays.isEmpty && store.configurationStore.clearanceConfiguration?.bar.keepNotificationsClear == true,
                                      displays: clearanceDisplays)
-        store.menuBarDelay.update(milliseconds: config.bar.menuBarRevealDelay, menuBars: screens.map {
-            CGRect(x: $0.frame.minX, y: screens[0].frame.maxY - $0.frame.maxY, width: $0.frame.width,
-                   height: max(NSStatusBar.system.thickness, $0.safeAreaInsets.top))
-        })
+        store.menuBarDelay.update(milliseconds: config.bar.menuBarRevealDelay, menuBars: menuBars, pushBars: pushBars)
         store.appMenu.hidesMenuBar = config.bar.hideMenuBar
         if store.barEditing.isActive {
             if editingKeyboard.start(store: store) {

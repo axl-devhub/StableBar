@@ -925,8 +925,10 @@ struct BarSettings: Decodable, Sendable {
         return CGRect(x: screen.minX, y: y, width: screen.width, height: height)
     }
 
-    func hoverFrame(height: Double, on screen: CGRect, menuBar: Double, nativeHeight: Double) -> CGRect {
-        guard position == .top, !hideMenuBar else { return frame(height: height, on: screen, menuBar: menuBar) }
+    func hoverFrame(height: Double, on screen: CGRect, menuBar: Double, nativeHeight: Double, canPush: Bool = false) -> CGRect {
+        if position == .bottom || hideMenuBar || (canPush && !belowMenuBar) {
+            return frame(height: height, on: screen, menuBar: menuBar)
+        }
         let row = max(menuBar, nativeHeight)
         let top = belowMenuBar ? row + offset : max(row, offset)
         return CGRect(x: screen.minX, y: screen.maxY - top - height, width: screen.width, height: height)
