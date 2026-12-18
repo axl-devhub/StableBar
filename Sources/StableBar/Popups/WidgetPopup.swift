@@ -121,7 +121,14 @@ final class WidgetPopup {
     private(set) var shadowWindow: NSPanel?
     private var widgetID: String?
     private weak var store: BarStore?
-    private weak var anchor: NSView?
+    private weak var anchor: NSView? {
+        didSet {
+            bar?.hover?.hold(.popup, false)
+            bar = anchor?.window as? BarPanel
+            bar?.hover?.hold(.popup, true)
+        }
+    }
+    private(set) weak var bar: BarPanel?
     private weak var parentPopup: PopupPanel?
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -142,6 +149,8 @@ final class WidgetPopup {
     private typealias MorphSource = (panel: PopupPanel, shadow: NSPanel?, box: NSRect, cornerRadius: CGFloat, reach: NSRect)
     private var morphPopups = false
     private var pinnedPopups: [String: PinnedPopup] = [:]
+    /// Pinned popups faded out of the way of an app that took their display, by widget ID.
+    private var asidePins: Set<String> = []
     /// Where each widget's popup was last pinned, and whether it closed pinned, so it pins there again when it next opens.
     private var spots: [String: (frame: NSRect, pinned: Bool)] = [:]
     /// The size each widget's popup was last resized to by hand, which it opens at again.
@@ -151,8 +160,8 @@ final class WidgetPopup {
     let backgrounds = PopupBackgrounds()
     let pins = PopupPins()
 
-    init(present: @escaping (PopupPanel, Bool) -> Void = { panel, onHover in
-        if onHover || !panel.canBecomeKey { panel.orderFront(nil) } else { panel.makeKeyAndOrderFront(nil) }
+    init(present: @escaping (PopupPanel, Bool) -> Void = { panel, leavesKeyboard in
+        if leavesKeyboard || !panel.canBecomeKey { panel.orderFront(nil) } else { panel.makeKeyAndOrderFront(nil) }
         panel.makeFirstResponder(nil)
     }, mouseLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }, clock: any Clock<Duration> = ContinuousClock(),
          springClock: SpringClock = .shared) {
@@ -172,8 +181,6 @@ final class WidgetPopup {
     }
 
     var isOpen: Bool { panel != nil }
-
-    func isOpen(from window: NSWindow) -> Bool { isOpen && anchor?.window === window }
 
     /// The running morph's card window and where its card is, for tests.
     var morphCard: (window: NSWindow, frame: NSRect)? { morph.map { ($0.window, morphFrame.rect) } }
@@ -432,15 +439,15 @@ final class WidgetPopup {
         transition = bar.popupTransition ?? bar.motion.popupTransition
         source = frame.midX - x
         if let from {
-            morph(from, into: panel, inset: shadowInset, shadow: shadow, style: style, glass: bar.glass, onHover: true)
+            morph(from, into: panel, inset: shadowInset, shadow: shadow, style: style, glass: bar.glass, leavesKeyboard: true)
         } else {
-            reveal(panel, shadow: shadow, onHover: true, with: animation)
+            reveal(panel, shadow: shadow, leavesKeyboard: true, with: animation)
         }
         attachToParentPopup()
     }
 
     func open(_ popup: PopupConfiguration, widget: WidgetConfiguration, defaults: WidgetStyle,
-              store: BarStore, anchor: NSView, onHover: Bool, userInitiated: Bool = false) {
+              store: BarStore, anchor: NSView, onHover: Bool, userInitiated: Bool = false, leavesKeyboard: Bool = false) {
         if pinnedPopups[widget.id] != nil {
             if !onHover { closePinned(widget.id) }
             return
@@ -482,8 +489,9 @@ final class WidgetPopup {
                       size: panel.size)
                 .environment(\.screenKind, ScreenKind(BarDisplay(screen: screen)))
                 .frame(idealWidth: width, maxWidth: .infinity)
-                .onPreferenceChange(PopupHeightPreference.self) { [weak self, weak panel] contentHeight in
+                .onPreferenceChange(PopupHeightPreference.self) { [weak self, weak panel] metric in
                     guard popup.height == nil, let panel, let self, !self.pins.resized.contains(widget.id) else { return }
+                    let contentHeight = metric.height
                     let follows = contentHeight <= maximumHeight
                     if panel.size.followsContent != follows { panel.size.followsContent = follows }
                     let shadow: NSWindow?
@@ -494,7 +502,18 @@ final class WidgetPopup {
                     } else {
                         return
                     }
+                    if metric.spring.active {
+                        self.followSpringResize(panel, shadow: shadow, contentHeight: contentHeight, extraReach: metric.spring.extraReach,
+                                                maximumHeight: maximumHeight, inset: shadowInset)
+                        return
+                    }
                     let height = min(contentHeight, maximumHeight).rounded(.up)
+                    if panel.size.liveMaxHeight != nil {
+                        panel.size.liveMaxHeight = nil
+                        panel.size.height = height
+                        self.fit(panel, shadow: shadow, height: height, inset: shadowInset)
+                        return
+                    }
                     guard let shown = panel.size.height, abs(shown - height) > 0.5 else { return }
                     // A popup with views resizes with the motion its views slide with, so switching doesn't snap.
                     self.resize(panel, shadow: shadow, to: height, inset: shadowInset,
@@ -558,9 +577,11 @@ final class WidgetPopup {
         morphPopups = bar.morphPopups
         watchEvents(anchor: anchor, pinnable: popup.pinnable)
         if let from {
-            morph(from, into: panel, inset: shadowInset, shadow: shadow, style: style, glass: bar.glass, onHover: onHover)
+            morph(from, into: panel, inset: shadowInset, shadow: shadow, style: style, glass: bar.glass,
+                  leavesKeyboard: onHover || leavesKeyboard)
         } else {
-            reveal(panel, shadow: shadow, onHover: onHover, with: animation, pop: userInitiated && !pinsAgain && parentPopup == nil)
+            reveal(panel, shadow: shadow, leavesKeyboard: onHover || leavesKeyboard, with: animation,
+                   pop: userInitiated && !pinsAgain && parentPopup == nil)
         }
         attachToParentPopup()
         if pinsAgain { pin() }
@@ -573,7 +594,7 @@ final class WidgetPopup {
     /// Moves and reshapes the open popup or tooltip `from` into `panel`, the next one on the same bar: a card with the
     /// next one's background travels between their places on edge springs while their contents cross-fade.
     private func morph(_ from: MorphSource, into panel: PopupPanel, inset: CGFloat, shadow: NSPanel?, style: WidgetStyle,
-                       glass: GlassSettings, onHover: Bool) {
+                       glass: GlassSettings, leavesKeyboard: Bool) {
         let appearance = WidgetAppearance(style, defaults: WidgetStyle())
         let toBox = panel.frame.insetBy(dx: inset, dy: inset)
         let (fromHalf, toHalf) = (min(from.box.width, from.box.height) / 2, min(toBox.width, toBox.height) / 2)
@@ -635,7 +656,7 @@ final class WidgetPopup {
         from.panel.ignoresMouseEvents = true
         panel.hasShadow = false
         panel.contentView!.alphaValue = 0
-        present(panel, onHover)
+        present(panel, leavesKeyboard)
         if panel.isVisible {
             shadow?.order(.below, relativeTo: panel.windowNumber)
             morph.order(.below, relativeTo: from.panel.windowNumber)
@@ -665,10 +686,10 @@ final class WidgetPopup {
     }
 
     /// Presents `panel` and its shadow's window, fading them in with the popup's transition.
-    private func reveal(_ panel: PopupPanel, shadow: NSPanel?, onHover: Bool, with animation: WidgetAnimation, pop: Bool = false) {
+    private func reveal(_ panel: PopupPanel, shadow: NSPanel?, leavesKeyboard: Bool, with animation: WidgetAnimation, pop: Bool = false) {
         let windows = [panel, shadow].compactMap { $0 }
         panel.alphaValue = 0
-        present(panel, onHover)
+        present(panel, leavesKeyboard)
         if panel.isVisible { shadow?.order(.below, relativeTo: panel.windowNumber) }
         if pop { Haptic.pop(springClock) }
         if animation.duration > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -802,6 +823,7 @@ final class WidgetPopup {
     func unpin(_ id: String) {
         let popup = pinnedPopups.removeValue(forKey: id)!
         popup.panel.onEscape = nil
+        let wasAside = asidePins.remove(id) != nil
         spots[id] = (popup.panel.frame, false)
         close()
         // The widget can leave the bar, with a configuration change or its display, while its popup is pinned.
@@ -813,6 +835,7 @@ final class WidgetPopup {
                     upward: popup.panel.opensUpward, animation: popup.animation)
             return
         }
+        if wasAside { fade(popup, aside: false) }
         popup.panel.resizeEdges?.resizable = [.leading, .trailing, popup.panel.opensUpward ? .top : .bottom]
         panel = popup.panel
         shadowWindow = popup.shadow
@@ -840,6 +863,7 @@ final class WidgetPopup {
     func closePinned(_ id: String) {
         let popup = pinnedPopups.removeValue(forKey: id)!
         popup.panel.onEscape = nil
+        asidePins.remove(id)
         pins.ids.remove(id)
         spots[id] = (popup.panel.frame, true)
         pins.resized.remove(id)
@@ -855,6 +879,25 @@ final class WidgetPopup {
         for (id, popup) in pinnedPopups where isStale(popup.panel) { closePinned(id) }
     }
 
+    /// Fades out the pinned popups that `isAside` picks, such as those over a display an app took over, without
+    /// unpinning them, and brings back the others.
+    func setAside(where isAside: (PopupPanel) -> Bool) {
+        for (id, popup) in pinnedPopups {
+            let aside = isAside(popup.panel)
+            guard aside != asidePins.contains(id) else { continue }
+            if aside { asidePins.insert(id) } else { asidePins.remove(id) }
+            fade(popup, aside: aside)
+        }
+    }
+
+    private func fade(_ popup: PinnedPopup, aside: Bool) {
+        popup.panel.ignoresMouseEvents = aside
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = popup.animation.duration
+            for window in [popup.panel, popup.shadow].compactMap({ $0 }) { window.animator().alphaValue = aside ? 0 : 1 }
+        }
+    }
+
     /// Closes the open popup and every pinned one.
     func closeAll() {
         close()
@@ -864,6 +907,8 @@ final class WidgetPopup {
     /// Stops fitting a popup to its content once it's resized by hand; its content then follows the window's size.
     private func keepSize(_ id: String, of panel: PopupPanel) {
         pins.resized.insert(id)
+        panel.stopResize()
+        panel.size.liveMaxHeight = nil
         panel.size.height = nil
     }
 
@@ -880,29 +925,52 @@ final class WidgetPopup {
         }
     }
 
+    private func fit(_ panel: PopupPanel, shadow: NSWindow?, height: CGFloat, inset: CGFloat) {
+        let y = panel.opensUpward ? panel.frame.minY : panel.frame.maxY - height - inset * 2
+        let frame = NSRect(x: panel.frame.minX, y: y, width: panel.frame.width, height: height + inset * 2)
+        for window in [panel, shadow].compactMap({ $0 }) { window.setFrame(frame, display: true) }
+        panel.invalidateShadow()
+    }
+
+    /// Follows a spring-driven height change inside `panel`: grows the window once upfront for `extraReach`, lets the
+    /// popup hug its content directly in layout, and keeps the shadow window synced on every frame.
+    private func followSpringResize(_ panel: PopupPanel, shadow: NSWindow?, contentHeight: CGFloat, extraReach: CGFloat,
+                                    maximumHeight: CGFloat, inset: CGFloat) {
+        panel.stopResize()
+        let needed = min(contentHeight + extraReach, maximumHeight).rounded(.up)
+        if needed + inset * 2 > panel.frame.height + 0.5 {
+            fit(panel, shadow: shadow, height: needed, inset: inset)
+        }
+        if panel.size.liveMaxHeight != maximumHeight { panel.size.liveMaxHeight = maximumHeight }
+        let live = min(contentHeight, maximumHeight)
+        if panel.size.height.map({ abs($0 - live) > 0.1 }) ?? true {
+            panel.size.height = live
+        }
+        panel.invalidateShadow()
+    }
+
     /// Animates a popup's height inside its window with its own animation, if it has one: the window grows first and
     /// shrinks last, so the popup's edge, shadow and content move together.
     private func resize(_ panel: PopupPanel, shadow: NSWindow?, to height: CGFloat, inset: CGFloat, animation: WidgetAnimation?) {
-        let fit = {
-            let y = panel.opensUpward ? panel.frame.minY : panel.frame.maxY - height - inset * 2
-            let frame = NSRect(x: panel.frame.minX, y: y, width: panel.frame.width, height: height + inset * 2)
-            for window in [panel, shadow].compactMap({ $0 }) { window.setFrame(frame, display: true) }
-            panel.invalidateShadow()
-        }
-        guard let animation, animation.duration > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        panel.stopResize()
+        guard let animation, animation.duration > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !springClock.feel.reduced else {
             panel.size.height = height
-            fit()
+            fit(panel, shadow: shadow, height: height, inset: inset)
             return
         }
-        if height > panel.size.height! { fit() }
+        if height > panel.size.height! { fit(panel, shadow: shadow, height: height, inset: inset) }
         withAnimation(animation.value) { panel.size.height = height }
         let link = panel.displayLink(target: panel, selector: #selector(NSWindow.invalidateShadow))
         link.add(to: .main, forMode: .common)
-        Task { @MainActor in
+        let task = Task { @MainActor [weak self, weak panel, weak shadow] in
             try? await Task.sleep(for: .seconds(animation.duration))
-            link.invalidate()
-            if panel.size.height == height { fit() }
+            guard !Task.isCancelled, let self, let panel else { return }
+            panel.stopResize()
+            if panel.size.liveMaxHeight == nil, panel.size.height == height {
+                self.fit(panel, shadow: shadow, height: height, inset: inset)
+            }
         }
+        panel.trackResize(link: link, task: task)
     }
 
     /// Ends the morph once its card and its fade have both come to rest.
@@ -955,7 +1023,7 @@ final class WidgetPopup {
         window.collectionBehavior = panel.collectionBehavior
         window.appearance = panel.appearance
         window.alphaValue = 0
-        let host = NSHostingView(rootView: PopupCanvas(size: panel.size, inset: inset, upward: panel.opensUpward) {
+        let host = NSHostingView(rootView: PopupCanvas(size: panel.size, inset: inset, upward: panel.opensUpward, followsSizeOnly: true) {
             PopupShadowView(cornerRadius: appearance.cornerRadius, color: appearance.shadowColor, radius: appearance.shadowRadius,
                             x: appearance.shadowOffsetX, y: appearance.shadowOffsetY, inset: inset)
         })
@@ -986,6 +1054,7 @@ final class WidgetPopup {
     }
 
     private func dismiss(_ windows: [NSWindow], transition: PopupTransition, source: CGFloat, upward: Bool, animation: WidgetAnimation?) {
+        for case let panel as PopupPanel in windows { panel.stopResize() }
         if let animation {
             if animation.duration > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 for window in windows { transition.animate(window.contentView!, source: source, upward: upward, closing: true, with: animation) }

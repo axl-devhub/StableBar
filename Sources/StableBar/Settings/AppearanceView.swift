@@ -371,8 +371,8 @@ struct AppearanceView: View {
                            hint: "Counts from the bottom edge of the display, under the Dock if it shows there.")
             }
             bar.toggle("Show on full-screen apps", "showOnFullScreen", default: false,
-                       hint: "Keeps the bar on the Spaces of apps in full screen, over the app’s edge. Off, the bar stays on the desktop.")
-            hoverRevealRow(bar)
+                       hint: "Keeps the bar over apps in full screen, on their Spaces or over a slide show, at the app’s edge. Off, the bar stays on the desktop.")
+            if screen == nil { hoverRevealRow(bar) }
         }
         lookGroup("Background", paths: [style.path]) {
             LightDarkHeader()
@@ -402,21 +402,20 @@ struct AppearanceView: View {
 
     private func hoverRevealRow(_ bar: StyleFields) -> some View {
         let key = "revealOnHover"
-        let screens = NSScreen.screens
-        let options: [(title: String, value: ConfigurationValue)] = [
-            ("Off", .array([])), ("All displays", .string("all")), ("Laptop screen", .string("builtIn")),
-            ("External displays", .string("external")), ("Landscape monitors", .string("monitor")),
-            ("Vertical monitors", .string("vertical"))
-        ] + screens.enumerated().compactMap { index, screen in
+        var options: [(title: String, value: ConfigurationValue)] = [
+            ("Off", .array([])), ("All displays", .string("all")), ("External displays", .string("external"))
+        ]
+        options += ScreenKind.allCases.map { ($0.title, .string($0.selection)) }
+        options += NSScreen.screens.enumerated().compactMap { index, screen in
             guard let uuid = screen.displayUUID else { return nil }
             let title = "\(screen.localizedName) (\(index + 1))"
             return (title, .object(["displays": .array([.string(uuid.uuidString)])]))
         }
-        return bar.row("Reveal on hover", key, hint: "Hides StableBar on the chosen displays until the pointer reaches the bar’s screen edge.") { _ in
+        return bar.row("Auto-hide StableBar", key, hint: "Pause at the screen edge to show the bar. At the top, it leaves room for the macOS menu bar unless Always hide is on.") { _ in
             let saved = bar.property(key).editingValue
             let value = saved == .null ? .array([]) : saved ?? .array([])
             let title = options.first { $0.value == value }?.title ?? "Custom displays"
-            SettingsMenu(title: "Reveal on hover", selectedTitle: title) {
+            SettingsMenu(title: "Auto-hide StableBar", selectedTitle: title) {
                 ForEach(options.indices, id: \.self) { index in
                     let option = options[index]
                     Button(option.title) { bar.set([key: option.value]) }
@@ -449,6 +448,7 @@ struct AppearanceView: View {
         if glass.values["enabled"] == .bool(true) {
             glass.percentage("See-through", "transparency", default: 0.3)
             glass.toggle("Widgets", "widgets", default: true)
+            glass.toggle("Groups", "groups", default: true)
             glass.toggle("Popups", "popups", default: true)
             glass.toggle("Bar", "bar", default: true)
         }

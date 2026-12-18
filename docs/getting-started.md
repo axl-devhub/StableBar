@@ -74,13 +74,13 @@ The first launch creates `~/.config/stablebar/config.json` from [Resources/confi
 
 Keep personal settings in `~/.config/stablebar/config.json` and personal scripts in `~/.config/stablebar/widgets/`, outside the repository. Point commands directly at those scripts. `Resources/config.json` is the shared starter configuration; rebuilding the app does not overwrite your personal file. Local scripts should load any supporting files from their own directory.
 
-StableBar sits at the top edge of each display, or, with `bar.belowMenuBar` (**Below the menu bar** in **Settings → Appearance → Bar**), right under each display's macOS menu bar; a display whose menu bar hides keeps the bar on its top edge. `bar.offset` moves the bar further down from there. It hides when you [hide it](#hide-the-bar), and on native full-screen Spaces unless you [keep it there](#full-screen-apps).
+StableBar sits at the top edge of each display, or, with `bar.belowMenuBar` (**Below the menu bar** in **Settings → Appearance → Bar**), right under each display's macOS menu bar; a display whose menu bar hides keeps the bar on its top edge. `bar.offset` moves the bar further down from there. It hides when you [hide it](#hide-the-bar), and over apps in full screen unless you [keep it there](#full-screen-apps).
 
 With `"position": "bottom"` (**Edge → Bottom** in **Settings → Appearance → Bar**), the bar sits on the bottom edge of each display instead, and `bar.offset` moves it up from that edge. It counts from the display's edge, not from the Dock: with the Dock at the bottom and always shown, the Dock covers the bar, so hide the Dock, move it to a side, or raise the bar with `bar.offset`. At the bottom, popups and tooltips open upward, `belowBar` underlines sit on the bar's top side, the notch positions place widgets as on a display without a notch, and `belowMenuBar` has no effect. A screen setup or kind of screen can set its own `position` in its `bar`, like `offset`. AeroSpace gaps are managed separately. Of the macOS menu-bar settings, StableBar changes only auto-hide, in setup and in [Settings](#hide-the-native-menu-bar). Keep the center clear on a notched display. The default configuration uses only the left and right groups.
 
 ## Full-screen apps
 
-The bar hides on the Space of an app in native full screen (its green button or ⌃⌘F). To keep it there, with its popups and tooltips, turn on **Show on full-screen apps** in **Settings → Appearance → Bar**, or set `bar.showOnFullScreen` to `true`. A [kind of screen](layout.md#screen-setups) can set it in its own `bar`.
+The bar hides on the Space of an app in native full screen (its green button or ⌃⌘F). It also steps aside, with the popups pinned there, on a display that an app covers whole while it hides the menu bar, as a PowerPoint slide show or a game does without a Space of its own, and comes back when that app gives the display back or another app comes to the front. To keep it there, with its popups and tooltips, turn on **Show on full-screen apps** in **Settings → Appearance → Bar**, or set `bar.showOnFullScreen` to `true`. A [kind of screen](layout.md#screen-setups) can set it in its own `bar`.
 
 The bar then sits where it does on the desktop, over the edge of the full-screen app, which doesn't make room for it. On a display with a notch, an app in full screen starts below the notch: a bar on the top edge no taller than the notch fits in the band above it. On macOS 27 the bar sits over the black strip macOS keeps there for its hidden menu bar, and macOS shows its menu bar while the pointer rests anywhere on that band, so also on the bar, which stays over it; push the pointer against the top edge to bring the menu bar over the bar until it hides again. A [reveal delay](#delay-the-native-menu-bar) holds back only that push, not the rest on the band. macOS hides the menu bar on full-screen Spaces, but a bar set **Below the menu bar** keeps its place under it, so the top of the app shows above the bar. Window clearance leaves full-screen windows alone.
 
@@ -96,13 +96,17 @@ To hide it while an app is in front, set `bar.hidden` in a [profile](configurati
 
 The bar shows only when neither **Hide Bar** nor the configuration hides it, so **Show Bar** doesn't bring back a bar that `bar.hidden` hides. While the bar is hidden, its popup closes, providers set to `whenVisible` pause as they do when none of their widgets is visible, and [window and notification clearance](#keeping-windows-clear-of-the-bar) leaves windows where they are.
 
-For a bar that stays out of the way until you need it, go to **Settings → Appearance → Bar → Position → Reveal on hover** and choose a connected display or a kind of display. Move the pointer to the edge where the bar sits. It hides when you move away after closing its popup or leaving keyboard focus. **Off** keeps the bar visible. **Hide Bar** and a profile’s `bar.hidden` still take precedence.
+## Auto-hide StableBar
 
-In JSON, `bar.revealOnHover` takes the same [display selectors](layout.md#displays-and-notch-placement) as widgets. For example, `"bar": { "revealOnHover": "monitor" }` targets landscape external monitors, and `"bar": { "revealOnHover": [2, 3] }` targets screens by their current numbers. These numbers can change when displays are rearranged. Choosing a named display in Settings saves its macOS display identifier so the choice follows that display when the order changes. Use `[]` to turn hover reveal off, including as an override in a kind of screen’s `bar`.
+In **Settings → Appearance**, choose **All screens** under **Editing**, then **Bar → Position → Auto-hide StableBar**. Choose a display or a kind of display. Pause at its top or bottom edge to show the bar. On stacked displays, pause just inside the edge. Crossing it quickly leaves the bar hidden.
 
-Hover-revealed bars overlay windows. StableBar’s clearance leaves those displays alone, and a gap set in an external window manager still applies. The macOS menu bar has its own [reveal behavior](#hide-the-native-menu-bar).
+At the top, StableBar leaves room for the macOS menu bar, even while it’s hidden. You can stop just short of the edge to reach StableBar or go all the way to the edge for macOS. A [reveal delay](#delay-the-native-menu-bar) gives you longer to turn back. With [Always hide](#hide-the-native-menu-bar) on, StableBar uses its usual position.
 
-With OmniWM, use the [hover toggle example](../examples/omniwm-hover/README.md) to make room for an always-visible bar and return the space to tiled windows when you switch back to hover reveal.
+Move away to hide the bar. It stays up while you use a menu, popup, keyboard focus or theme preview. Editing shows all bars. `--focus` and `--popup ID --open` can reveal a hidden bar. Its widgets keep running, and window and notification clearance leaves that display alone. Gaps set by a window manager still apply.
+
+**Off** disables auto-hide. **Hide Bar**, `bar.hidden` and [full-screen behavior](#full-screen-apps) still apply.
+
+In JSON, `bar.revealOnHover` takes the same [display selectors](layout.md#displays-and-notch-placement) as widgets. Use `"all"` for every display, `[2, 3]` for the current second and third displays, or `[]` to turn it off. Choosing a named display saves its macOS UUID in `{ "displays": ["…"] }`, so the choice follows that display when you rearrange them.
 
 ## Share your bar
 
@@ -179,6 +183,7 @@ On macOS 26 or later, enable **Settings → General → Windows and notification
 - turns off **Open at login**;
 - removes the `stablebar` command that [**Command line**](command-line.md#install-the-command) installed, asking for an administrator password when its folder needs one. A `stablebar` command that StableBar didn't write stays;
 - deletes package and source tokens from the Keychain;
+- removes the hooks that [**Connect**](agents.md#connect-an-agent) added to coding agents, such as Claude Code's in `~/.claude/settings.json`, and deletes StableBar's own OpenCode plugin and GitHub Copilot hooks file;
 - quits. Once it has quit, it resets its Accessibility, Screen Recording, Calendars and Automation permissions, deletes its caches and preferences and moves StableBar to the Trash. These steps wait so the bar doesn't keep running without its permissions or its app.
 
 **Also move ~/.config/stablebar to the Trash** is off by default, because that folder holds your configuration, scripts and packages. A configuration elsewhere, opened with `--config`, stays. If a step fails, for example because you cancel the password prompt, the other steps still run. StableBar lists what's left to do by hand and stays whole until you click **Quit StableBar**, which finishes the rest, unless another StableBar kept running: then quit that one and uninstall again. If StableBar can't start the steps that wait for it to quit, it lists them too, to do by hand. If a step fails after StableBar has quit, an alert lists what's left to do by hand.
@@ -192,4 +197,5 @@ If StableBar is already gone, undo its changes by hand:
 1. Turn off **Automatically hide and show the menu bar** in **System Settings → Menu Bar**, or **Control Center** before macOS 26.
 2. Remove StableBar from **System Settings → General → Login Items** and from **Accessibility** (**Device Control and Data Access** from macOS 27), **Screen Recording**, **Calendars**, **Automation** and **Location Services** in **System Settings → Privacy & Security**.
 3. Run `sudo rm /usr/local/bin/stablebar` if StableBar installed that command, and `security delete-generic-password -s StableBar` until it finds no item.
-4. Delete `~/.config/stablebar`, `~/Library/Caches/org.stablebar.app`, `~/Library/Caches/org.stablebar.app.sparkle`, `~/Library/Caches/StableBar`, `~/Library/HTTPStorages/org.stablebar.app`, `~/Library/Application Support/StableBar/Quits` and `~/Library/Preferences/org.stablebar.app.plist`.
+4. Remove the hooks that run StableBar from the files [**Connect**](agents.md#connect-an-agent) changed, such as `~/.claude/settings.json` and `~/.codex/hooks.json`, and delete `~/.config/opencode/plugins/stablebar.js` and `~/.copilot/hooks/stablebar.json`.
+5. Delete `~/.config/stablebar`, `~/Library/Caches/org.stablebar.app`, `~/Library/Caches/org.stablebar.app.sparkle`, `~/Library/Caches/StableBar`, `~/Library/HTTPStorages/org.stablebar.app`, `~/Library/Application Support/StableBar/Quits` and `~/Library/Preferences/org.stablebar.app.plist`.

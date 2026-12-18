@@ -177,6 +177,13 @@ struct PopupBlockView: View {
         return resolvedStyle(states: hovering).text.foreground?.color
     }
 
+    /// The block's look under the pointer, for rows in it that show their own hover.
+    private var hoverAppearance: WidgetAppearance {
+        var hovering = context.states
+        hovering.hover = true
+        return WidgetAppearance(resolvedStyle(states: hovering).text, defaults: WidgetStyle())
+    }
+
     @ViewBuilder
     var body: some View {
         if block.isHidden(fields: fields, values: context.values) {
@@ -503,10 +510,12 @@ struct PopupBlockView: View {
         case let .menuBarItems(items):
             MenuBarItemsRow(items: items, appearance: appearance, openAnchor: context.menuBarItemAnchor, open: context.openMenuBarItem,
                             hover: context.hoverMenuBarItem, press: context.pressMenuItem, place: context.placeMenuBarItem)
-        case let .essentials(kind, timeZone):
-            EssentialsDetails(kind: kind, timeZone: timeZone, style: inheritedStyle, fields: fields, context: context, appearance: appearance)
+        case let .essentials(kind, timeZone, weekNumbers):
+            EssentialsDetails(kind: kind, timeZone: timeZone, weekNumbers: weekNumbers, style: inheritedStyle, fields: fields, context: context, appearance: appearance)
         case let .quickToggles(tiles):
             QuickTogglesDetails(tiles: tiles, style: inheritedStyle, context: context, appearance: appearance)
+        case .agentSessions:
+            AgentSessionsDetails(appearance: appearance, hover: hoverAppearance, colors: AgentStatusColors(context.stateAccents))
         }
     }
 }

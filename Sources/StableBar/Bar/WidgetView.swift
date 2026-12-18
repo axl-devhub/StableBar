@@ -11,6 +11,12 @@ func widgetPopup(_ widget: WidgetConfiguration, store: BarStore) -> PopupConfigu
             layout: PopupBlock(content: .menu)
         )
     }
+    if widget.content == .agents, widget.onClick == nil, widget.open == nil {
+        var popup = PopupConfiguration(style: WidgetStyle(fontSize: 13, width: 380), layout: PopupBlock(content: .agentSessions))
+        // Sessions and approvals come and go while it's open, and the popup grows and shrinks with them.
+        popup.animation = WidgetAnimation()
+        return popup
+    }
     if case let .quickToggles(tiles) = widget.content, widget.onClick == nil, widget.open == nil {
         var popup = PopupConfiguration(style: WidgetStyle(fontSize: 13, width: 360), layout: PopupBlock(content: .quickToggles(tiles)))
         // Wi-Fi, Bluetooth and Keep awake open their details in place, and the popup grows and shrinks with them.
@@ -19,7 +25,7 @@ func widgetPopup(_ widget: WidgetConfiguration, store: BarStore) -> PopupConfigu
     }
     if widget.details, widget.onClick == nil, widget.open == nil, store.widgetScripts.scripts[widget.id]?.chrome.onClick == nil,
        let kind = EssentialsPopup.kind(for: widget, providerType: store.configuration?.providerType(of: widget)) {
-        return kind.popup(timeZone: widget.timeZone)
+        return kind.popup(timeZone: widget.timeZone, weekNumbers: widget.weekNumbers)
     }
     return nil
 }
@@ -45,6 +51,7 @@ struct WidgetView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.measuringBarWidths) private var measuring
     @Environment(\.barUnitID) private var unitID
+    @Environment(\.insideGlassGroup) private var insideGlassGroup
     @Environment(\.screenKind) private var screenKind
     @Environment(\.moreWidgetsAnchor) private var moreWidgetsAnchor
     @Environment(\.barExpansion) private var barExpansion
@@ -118,7 +125,7 @@ struct WidgetView: View {
             let click = { if store.barEditing.allowsWidgetActions { DropZone.shared.toggleShelf(anchor: clickAnchor) } }
             pressable(Button(action: click) { tile }.buttonStyle(.plain), click: click, popupOpen: isOpen)
         } else if widget.content == .controlCenter {
-            let click = { if store.barEditing.allowsWidgetActions { store.appMenu.openControlCenter() } }
+            let click = { if store.barEditing.allowsWidgetActions { store.appMenu.toggleControlCenter() } }
             pressable(Button(action: click) { tile }.buttonStyle(MouseDownButtonStyle()), click: click)
         } else if widget.content == .stableBar, !hasOwnClick {
             let click = { if store.barEditing.allowsWidgetActions { store.onWindowRequest?(.customize) } }
@@ -257,7 +264,7 @@ struct WidgetView: View {
         let hasCells = switch widget.content {
         case .workspaces, .appMenu, .appleMenu: widget.layout == nil
         case .menuBarItems: widget.drawsMenuBarItems
-        case .contextualHUD, .dropShelf, .dockedApp: widget.layout == nil
+        case .contextualHUD, .dropShelf, .dockedApp, .agents: widget.layout == nil
         default: false
         }
         let tile = Group {
@@ -288,7 +295,7 @@ struct WidgetView: View {
             .frame(width: appearance.width, height: style.height.map { CGFloat($0) })
             .frame(minWidth: style.minWidth.map { CGFloat($0) }, maxWidth: style.maxWidth.map { CGFloat($0) })
             .contentShape(Rectangle())
-        let glass = store.configuration?.bar(on: screenKind).glass ?? GlassSettings()
+        let glass = (store.configuration?.bar(on: screenKind).glass ?? GlassSettings()).forWidget(insideGlassGroup: insideGlassGroup)
         clickable(tile, chrome: chrome, isOpen: isOpen)
         .font(appearance.font)
         .foregroundStyle(appearance.foreground)
@@ -439,6 +446,7 @@ struct WidgetView: View {
             WorkspaceView(workspaceStore: store.workspaceStore, monitor: monitor,
                           appearance: WidgetAppearance(resolution.style(hovered: false, open: open), defaults: WidgetStyle()),
                           padding: padding, configuration: widget.workspace, animation: widget.animation ?? defaultAnimation,
+                          agentColors: AgentStatusColors(popupStateAccents(resolution.base, mode: resolution.mode)),
                           defaults: resolution.base,
                           modeAliases: store.configuration?.look(on: screenKind).modeAliases ?? [:], widgetID: widget.id,
                           allowsWindowDragging: store.barEditing.allowsWidgetActions) { inside, name, anchor in
@@ -521,6 +529,10 @@ struct WidgetView: View {
                     store.popup.showTooltip(name, widget: widget, defaults: popupDefaults.popupStyle(over: defaults), store: store, anchor: anchor)
                 }
             }
+        case .agents where widget.layout == nil:
+            AgentsPillView(appearance: WidgetAppearance(resolution.style(hovered: hovered, open: open), defaults: WidgetStyle()),
+                           colors: AgentStatusColors(popupStateAccents(resolution.base, mode: resolution.mode)),
+                           padding: EdgeInsets(top: padding.top, leading: 0, bottom: padding.bottom, trailing: 0))
         case .contextualHUD where widget.layout == nil:
             ContextualHUDStripView(widget: widget, appearance: WidgetAppearance(resolution.style(hovered: false, open: open), defaults: WidgetStyle()),
                                    padding: padding)

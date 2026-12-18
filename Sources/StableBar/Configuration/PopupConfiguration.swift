@@ -143,9 +143,11 @@ indirect enum PopupContent: Sendable {
     /// An app's menu, drawn by an app menu widget's popup. Configurations can't use it.
     case appMenu([AppMenuEntry])
     case menuBarItems([MenuBarItem])
-    case essentials(EssentialsPopup, timeZone: String?)
+    case essentials(EssentialsPopup, timeZone: String?, weekNumbers: Bool)
     /// The Quick toggles widget's panel. Configurations can't use it.
     case quickToggles([QuickTile])
+    /// The Agents widget's sessions and the approvals they wait on. Configurations can't use it.
+    case agentSessions
 }
 
 struct PopupBlock: Decodable, Sendable {
@@ -532,7 +534,7 @@ extension PopupBlock {
         switch content {
         case let .row(children), let .column(children):
             for child in children { child.collectDataNeeds(into: &needs, liveLeaves: liveLeaves, insideListRow: insideListRow) }
-        case .text, .button, .divider, .appIcon, .appUpdate, .appMenu, .menuBarItems:
+        case .text, .button, .divider, .appIcon, .appUpdate, .appMenu, .menuBarItems, .agentSessions:
             break
         case let .field(name):
             if !insideListRow && !liveLeaves { needs.fields.insert(name) }

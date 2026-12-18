@@ -466,6 +466,12 @@ struct BarInspector: View {
                         }
                         .labelsHidden().frame(width: 220)
                     }
+                    SettingRow(title: "Week numbers", hint: "In the details popup's calendar") {
+                        Toggle("Week numbers", isOn: Binding(get: { widget.weekNumbers }, set: {
+                            editor.set(["weekNumbers": .bool($0)], for: widget.id)
+                        }))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    }
                 }
                 iconGroup(widget)
             case let .provider(name):
@@ -482,6 +488,12 @@ struct BarInspector: View {
                 iconGroup(widget)
             case .workspaces:
                 SettingsGroup("Workspaces") {
+                    SettingRow(title: "Show empty workspaces", hint: "Also show workspaces with no windows") {
+                        Toggle("Show empty workspaces", isOn: Binding(get: { widget.workspace?.showEmpty == true }, set: {
+                            editor.set(["workspace": .object(["showEmpty": $0 ? .bool(true) : .null])], for: widget.id)
+                        }).animation(.snappy(duration: 0.2)))
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    }
                     SettingRow(title: "Show each window") {
                         Toggle("Show each window", isOn: Binding(get: { widget.workspace?.windows == true }, set: {
                             editor.set(["workspace": .object(["windows": .bool($0)])], for: widget.id)
@@ -579,6 +591,10 @@ struct BarInspector: View {
                 iconGroup(widget)
             case .appleMenu:
                 iconGroup(widget)
+            case .agents:
+                SettingsGroup("Coding agents") {
+                    AgentsSettings(editor: editor)
+                }
             default:
                 if widget.content.drawsOwnView {
                     SettingsCallout(systemImage: "sparkle",

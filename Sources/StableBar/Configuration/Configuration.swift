@@ -175,10 +175,11 @@ struct GlassSettings: Decodable, Equatable, Sendable {
     var enabled = false
     var transparency = 0.3
     var widgets = true
+    var groups = true
     var popups = true
     var bar = true
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, transparency, widgets, popups, bar }
+    enum CodingKeys: String, CodingKey, CaseIterable { case enabled, transparency, widgets, groups, popups, bar }
 
     init() {}
 
@@ -191,6 +192,7 @@ struct GlassSettings: Decodable, Equatable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .transparency, in: values, debugDescription: "Use a number from 0 to 1.")
         }
         widgets = try values.decodeIfPresent(Bool.self, forKey: .widgets) ?? widgets
+        groups = try values.decodeIfPresent(Bool.self, forKey: .groups) ?? groups
         popups = try values.decodeIfPresent(Bool.self, forKey: .popups) ?? popups
         bar = try values.decodeIfPresent(Bool.self, forKey: .bar) ?? bar
     }
@@ -516,6 +518,8 @@ enum WidgetContent: Equatable, Sendable {
     case contextualHUD
     /// The drop zone's shelf, with how many items it holds.
     case dropShelf
+    /// Coding agents' sessions, as their hooks report them.
+    case agents
 }
 
 enum AppMenuDisplayMode: String, Decodable, Sendable {
@@ -530,7 +534,7 @@ struct WidgetConfiguration: Decodable, Identifiable, Sendable {
     /// The types besides those of native providers, such as `battery`.
     private static let fixedTypeNames: Set<String> = ["spacer", "provider", "aerospace", "workspaces", "activeApp", "appMenu", "appleMenu",
                                                       "controlCenter", "stableBar", "menuBarItems", "quickToggles", "clock", "text", "script",
-                                                      "dockedApp", "contextualHUD", "dropShelf"]
+                                                      "dockedApp", "contextualHUD", "dropShelf", "agents"]
 
     let id: String
     /// The `type` the widget declares, with `aerospace` as `workspaces`.
@@ -543,6 +547,8 @@ struct WidgetConfiguration: Decodable, Identifiable, Sendable {
     let details: Bool
     let hideWhenIdle: Bool
     let timeZone: String?
+    /// Whether a clock's details popup numbers the weeks of its month calendar.
+    let weekNumbers: Bool
     let onClick: String?
     let open: String?
     let menu: [WidgetMenuItem]?
@@ -574,7 +580,7 @@ struct WidgetConfiguration: Decodable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, role, position, type, icon, tooltip, onClick, open, menu, popup, popupName, style, format, text, command, interval
         case display, layout, hoverLayout, overlay, animation, workspace, events, environment, timeout, actions, enabled, provider, group, priority, overflow, rules, transition
-        case expandOnHover, displayMode, openOnHover, rightClickInMenuBar, shown, hidden, tiles, details, hideWhenIdle, timeZone, click, background, popupBackground, tooltipBackground
+        case expandOnHover, displayMode, openOnHover, rightClickInMenuBar, shown, hidden, tiles, details, hideWhenIdle, timeZone, weekNumbers, click, background, popupBackground, tooltipBackground
         case dock, apps
     }
 
@@ -603,6 +609,7 @@ struct WidgetConfiguration: Decodable, Identifiable, Sendable {
         if let timeZone, TimeZone(identifier: timeZone) == nil {
             throw DecodingError.dataCorruptedError(forKey: .timeZone, in: values, debugDescription: "Use a time zone identifier such as Europe/Zurich or America/New_York.")
         }
+        weekNumbers = try values.decodeIfPresent(Bool.self, forKey: .weekNumbers) ?? false
         onClick = try values.decodeIfPresent(String.self, forKey: .onClick)
         open = try values.decodeIfPresent(String.self, forKey: .open)
         if let open, OpenTarget(open) == nil {
@@ -687,6 +694,7 @@ struct WidgetConfiguration: Decodable, Identifiable, Sendable {
             content = .dockedApp(apps: apps)
         case "contextualHUD": content = .contextualHUD
         case "dropShelf": content = .dropShelf
+        case "agents": content = .agents
         case let type: content = .provider(type)
         }
         if !rules.isEmpty {
@@ -917,6 +925,13 @@ struct BarSettings: Decodable, Sendable {
         return CGRect(x: screen.minX, y: y, width: screen.width, height: height)
     }
 
+    func hoverFrame(height: Double, on screen: CGRect, menuBar: Double, nativeHeight: Double) -> CGRect {
+        guard position == .top, !hideMenuBar else { return frame(height: height, on: screen, menuBar: menuBar) }
+        let row = max(menuBar, nativeHeight)
+        let top = belowMenuBar ? row + offset : max(row, offset)
+        return CGRect(x: screen.minX, y: screen.maxY - top - height, width: screen.width, height: height)
+    }
+
     var animation: WidgetAnimation {
         var animation = motion.animation
         animation.duration = animationDuration ?? animation.duration
@@ -925,7 +940,7 @@ struct BarSettings: Decodable, Sendable {
 }
 
 struct ScreenConfiguration: Decodable, Sendable {
-    static let barKeys: Set<String> = ["height", "position", "offset", "belowMenuBar", "showOnFullScreen", "revealOnHover", "margin", "marginHorizontal", "marginVertical", "inset", "spacing", "background", "notchWidth", "notchSpacing", "fillNotch", "style",
+    static let barKeys: Set<String> = ["height", "position", "offset", "belowMenuBar", "showOnFullScreen", "margin", "marginHorizontal", "marginVertical", "inset", "spacing", "background", "notchWidth", "notchSpacing", "fillNotch", "style",
                                        "divider", "glass", "appearance", "followsWallpaper", "textFollowsBackground", "motion", "popupTransition", "morphPopups", "popupOffset"]
     let bar: [String: ConfigurationValue]?
     let layout: [String: [String]]?
@@ -977,6 +992,7 @@ struct Configuration: Decodable, Sendable {
     let contextualHUD: ContextualHUDConfiguration
     let dropZone: DropZoneConfiguration
     let autopilot: AutopilotConfiguration
+    let agents: AgentsConfiguration
     /// Events that enabled widgets, and the providers they show, subscribe to.
     let subscribedEvents: Set<String>
     /// The providers to run: those enabled widgets show, with the inputs of a merge among them, and,
@@ -990,7 +1006,7 @@ struct Configuration: Decodable, Sendable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case workspaceSource, modeAliases, bar, defaults, popupDefaults, groupDefaults, roles, workspaceDefaults, widgets, screens, popups, templates
         case widgetOverrides, environment, providers, groups, audio, commandPalette, contextualHUD, dropZone
-        case autopilot
+        case autopilot, agents
     }
 
     init(from decoder: Decoder) throws {
@@ -1058,6 +1074,7 @@ struct Configuration: Decodable, Sendable {
         contextualHUD = try values.decodeIfPresent(ContextualHUDConfiguration.self, forKey: .contextualHUD) ?? ContextualHUDConfiguration()
         dropZone = try values.decodeIfPresent(DropZoneConfiguration.self, forKey: .dropZone) ?? DropZoneConfiguration()
         autopilot = try values.decodeIfPresent(AutopilotConfiguration.self, forKey: .autopilot) ?? AutopilotConfiguration()
+        agents = try values.decodeIfPresent(AgentsConfiguration.self, forKey: .agents) ?? AgentsConfiguration()
         popups = try values.decodeIfPresent([String: PopupConfiguration].self, forKey: .popups) ?? [:]
         var providers = try values.decodeIfPresent([String: ProviderConfiguration].self, forKey: .providers) ?? [:]
         for (name, provider) in providers.sorted(by: { $0.key < $1.key }) {

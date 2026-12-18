@@ -23,7 +23,12 @@ final class ThemeTrialPanel {
     private let present: (PopupPanel) -> Void
     private(set) var panel: PopupPanel?
     private var trial: ThemeTrial?
-    private weak var bar: BarPanel?
+    private(set) weak var bar: BarPanel? {
+        didSet {
+            oldValue?.hover?.hold(.themeTrial, false)
+            bar?.hover?.hold(.themeTrial, true)
+        }
+    }
     private var screen: NSScreen?
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -111,6 +116,11 @@ final class ThemeTrialPanel {
     func cancel() {
         trial?.cancel()
         close()
+    }
+
+    /// Ends the trial when its bar leaves the screen, closed or stepped aside for an app, so it doesn't stay over that app.
+    func barClosed(_ closed: BarPanel) {
+        if bar === closed { cancel() }
     }
 
     private func close() {

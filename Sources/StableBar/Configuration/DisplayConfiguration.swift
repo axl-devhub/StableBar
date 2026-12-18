@@ -95,10 +95,10 @@ enum BarHoverSelection: Decodable, Equatable, Sendable {
         }
     }
 
-    func includes(_ display: BarDisplay, uuid: UUID?, activeID: Int) -> Bool {
+    func includes(_ display: BarDisplay, uuid: @autoclosure () -> UUID?, activeID: @autoclosure () -> Int) -> Bool {
         switch self {
-        case let .groups(groups): groups.includes(display, activeID: activeID)
-        case let .displays(ids): uuid.map(ids.contains) ?? false
+        case let .groups(groups): groups.includes(display, activeID: activeID())
+        case let .displays(ids): uuid().map(ids.contains) ?? false
         }
     }
 }
@@ -200,12 +200,10 @@ func menuBarHeight(frame: CGRect, visibleFrame: CGRect) -> Double {
 
 extension NSScreen {
     var menuBarHeight: Double { StableBar.menuBarHeight(frame: frame, visibleFrame: visibleFrame) }
-}
 
-extension NSScreen {
     var displayUUID: UUID? {
-        guard let id = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-              let uuid = CGDisplayCreateUUIDFromDisplayID(id.uint32Value)?.takeRetainedValue() else { return nil }
+        let id = (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! NSNumber).uint32Value
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
         return UUID(uuidString: CFUUIDCreateString(nil, uuid) as String)
     }
 }

@@ -3,75 +3,101 @@ import Testing
 @testable import StableBar
 
 @Suite struct BarHoverRevealTests {
-    private let monitor = BarHoverStateMachine.Target(
-        id: 2, screen: CGRect(x: -1440, y: 200, width: 1440, height: 900),
-        bar: CGRect(x: -1440, y: 1060, width: 1440, height: 32), opensUpward: false)
+    private let screen = CGRect(x: -1440, y: 200, width: 1440, height: 900)
+    private let edge = CGPoint(x: -200, y: 1094)
+    private let away = CGPoint(x: -200, y: 700)
 
-    @Test func onlyTheSelectedScreenRevealsAtItsOwnEdgeAndStaysOpenAcrossTheOffset() {
-        var state = BarHoverStateMachine()
-        let registered = state.sample(CGPoint(x: 300, y: 1099), targets: [monitor], held: [])
-        #expect(registered)
-        #expect(!state.hides(1))
-        #expect(state.hides(2))
-        let movedOverHiddenBar = state.sample(CGPoint(x: -200, y: 1080), targets: [monitor], held: [])
-        #expect(!movedOverHiddenBar)
-        let reachedEdge = state.sample(CGPoint(x: -200, y: 1098), targets: [monitor], held: [])
-        #expect(reachedEdge)
-        #expect(!state.hides(2))
-        let crossedOffset = state.sample(CGPoint(x: -200, y: 1094), targets: [monitor], held: [])
-        #expect(!crossedOffset)
-        let enteredBar = state.sample(CGPoint(x: -200, y: 1064), targets: [monitor], held: [])
-        #expect(!enteredBar)
-        let leftBar = state.sample(CGPoint(x: -200, y: 1059), targets: [monitor], held: [])
-        #expect(leftBar)
-        #expect(state.hides(2))
+    private var monitor: BarHoverStateMachine.Target {
+        let frame = BarSettings().hoverFrame(height: 32, on: screen, menuBar: 0, nativeHeight: 24)
+        return .init(screen: screen, bar: frame, bottom: false)
     }
 
-    @Test func openPopupCanHoldItsBarAfterThePointerLeavesButNotAfterItCloses() {
-        var state = BarHoverStateMachine()
-        _ = state.sample(CGPoint(x: -200, y: 1099), targets: [monitor], held: [])
-        let movedWhilePopupOpen = state.sample(CGPoint(x: -200, y: 700), targets: [monitor], held: [2])
-        #expect(!movedWhilePopupOpen)
-        #expect(!state.hides(2))
-        let closedPopup = state.sample(CGPoint(x: -200, y: 700), targets: [monitor], held: [])
-        #expect(closedPopup)
-        #expect(state.hides(2))
-        let removedDisplay = state.sample(CGPoint(x: -200, y: 700), targets: [], held: [])
-        #expect(removedDisplay)
-        #expect(!state.hides(2))
+    @Test func nativeRevealDelayStillReachesTheBarAndItStaysPutWhileTheMenuComesDown() {
+        var delay = MenuBarHover(milliseconds: 1000, menuBars: [CGRect(x: -1440, y: 0, width: 1440, height: 24)])
+        let held = delay.move(CGPoint(x: -200, y: 0), now: 0)
+        let pointer = CGPoint(x: held.x, y: screen.maxY - held.y)
+        var state = BarHoverStateMachine(target: monitor)
+        #expect(state.handle(.moved(pointer)) == [.wait(0.07)])
+        #expect(state.handle(.elapsed(pointer)) == [.reveal])
+        #expect(monitor.bar.maxY == screen.maxY - 24)
+        #expect(state.handle(.moved(CGPoint(x: -200, y: screen.maxY))) == [])
+        #expect(state.handle(.moved(CGPoint(x: -200, y: 1080))) == [])
+        #expect(state.handle(.moved(CGPoint(x: -200, y: 1050))) == [])
+        #expect(state.handle(.moved(away)) == [.wait(0.15)])
+        #expect(state.handle(.moved(CGPoint(x: -200, y: 1050))) == [.cancelWait])
+        #expect(state.handle(.moved(away)) == [.wait(0.15)])
+        #expect(state.handle(.elapsed(away)) == [.hide])
     }
 
-    @Test func aBottomBarUsesTheBottomEdgeEvenWhenItsDisplayIsAboveAnother() {
-        let bottom = BarHoverStateMachine.Target(
-            id: 3, screen: CGRect(x: 0, y: 1000, width: 1120, height: 750),
-            bar: CGRect(x: 0, y: 1006, width: 1120, height: 32), opensUpward: true)
-        var state = BarHoverStateMachine()
-        _ = state.sample(CGPoint(x: 120, y: 1000), targets: [bottom], held: [])
-        #expect(state.hides(3))
-        let reachedBottomEdge = state.sample(CGPoint(x: 120, y: 1001), targets: [bottom], held: [])
-        #expect(reachedBottomEdge)
-        let enteredBottomBar = state.sample(CGPoint(x: 120, y: 1030), targets: [bottom], held: [])
-        #expect(!enteredBottomBar)
-        let leftBottomBar = state.sample(CGPoint(x: 120, y: 1040), targets: [bottom], held: [])
-        #expect(leftBottomBar)
-        #expect(state.hides(3))
+    @Test func theNativeRowDoesNotDoubleAnOffsetOrMoveABarWhenAlwaysHideIsOn() {
+        var bar = BarSettings()
+        bar.offset = 45
+        #expect(bar.hoverFrame(height: 32, on: screen, menuBar: 38, nativeHeight: 24).maxY == 1055)
+        bar.belowMenuBar = true
+        #expect(bar.hoverFrame(height: 32, on: screen, menuBar: 38, nativeHeight: 24).maxY == 1017)
+        bar.hideMenuBar = true
+        bar.belowMenuBar = false
+        bar.offset = 0
+        #expect(bar.hoverFrame(height: 32, on: screen, menuBar: 38, nativeHeight: 24).maxY == 1100)
     }
 
-    @MainActor @Test func displaySelectionInheritsAndCanBeOverriddenByScreenKind() throws {
+    @Test func crossingAStackedDisplayOrStoppingOverAHiddenWidgetDoesNotReveal() {
+        var state = BarHoverStateMachine(target: monitor)
+        #expect(state.handle(.moved(CGPoint(x: 1, y: 1099))) == [])
+        #expect(state.handle(.moved(CGPoint(x: -200, y: 1060))) == [])
+        #expect(state.handle(.moved(edge)) == [.wait(0.07)])
+        #expect(state.handle(.moved(CGPoint(x: -200, y: 1101))) == [.cancelWait])
+        #expect(state.handle(.moved(edge)) == [.wait(0.07)])
+        #expect(state.handle(.elapsed(away)) == [.cancelWait])
+    }
+
+    @Test func bottomEdgeBelongsToTheScreenBelowAndTheOffsetLeadsIntoTheBar() {
+        var bar = BarSettings()
+        bar.position = .bottom
+        bar.offset = 12
+        let frame = bar.hoverFrame(height: 32, on: screen, menuBar: 38, nativeHeight: 24)
+        let target = BarHoverStateMachine.Target(screen: screen, bar: frame, bottom: true)
+        #expect(!target.reaches(CGPoint(x: -200, y: 200), revealed: false))
+        #expect(target.reaches(CGPoint(x: -200, y: 201), revealed: false))
+        #expect(target.reaches(CGPoint(x: -200, y: 208), revealed: true))
+        #expect(target.reaches(CGPoint(x: -200, y: 244), revealed: true))
+        #expect(!target.reaches(CGPoint(x: -200, y: 245), revealed: true))
+    }
+
+    @Test func focusAndPopupsRevealWithoutMouseMovementAndHoldIndependently() {
+        var state = BarHoverStateMachine(target: monitor)
+        #expect(state.handle(.hold(.keyboard, true, at: away)) == [.reveal])
+        #expect(state.handle(.hold(.popup, true, at: away)) == [])
+        #expect(state.handle(.hold(.keyboard, false, at: away)) == [])
+        #expect(state.handle(.hold(.popup, false, at: away)) == [.wait(0.15)])
+        #expect(state.handle(.hold(.themeTrial, true, at: away)) == [.cancelWait])
+        #expect(state.handle(.hold(.themeTrial, false, at: away)) == [.wait(0.15)])
+        #expect(state.handle(.elapsed(away)) == [.hide])
+        #expect(state.handle(.hold(.popup, true, at: away)) == [.reveal])
+    }
+
+    @Test func contextMenuHoldsTheBarUntilTrackingEnds() {
+        var state = BarHoverStateMachine(target: monitor)
+        _ = state.handle(.moved(edge))
+        _ = state.handle(.elapsed(edge))
+        #expect(state.handle(.hold(.menu, true, at: edge)) == [])
+        #expect(state.handle(.moved(away)) == [])
+        #expect(state.handle(.hold(.menu, false, at: away)) == [.wait(0.15)])
+        #expect(state.handle(.elapsed(away)) == [.hide])
+    }
+
+    @MainActor @Test func aProfileCanDisableAnIncludedDisplaySelection() throws {
         let fixture = try ThemeGalleryFixture(#"""
-        {"bar":{"revealOnHover":"external"},
-         "screens":{"monitor":{"bar":{"revealOnHover":[2]}},"vertical":{"bar":{"revealOnHover":[]}}},
-         "widgets":[]}
+        {"includes":["bar.json"],"profiles":[{"name":"pin","when":{"app":"com.apple.TV"},
+          "configuration":{"bar":{"revealOnHover":[]}}}],"widgets":[]}
         """#)
         defer { fixture.close() }
-        let store = try fixture.store()
-        defer { store.stop() }
-        #expect(store.configuration?.bar(on: .laptop).revealOnHover == .groups(.external))
-        #expect(store.configuration?.bar(on: .monitor).revealOnHover == .groups(.ids([2])))
-        #expect(store.configuration?.bar(on: .vertical).revealOnHover == .groups(.ids([])))
-        let selection = try #require(store.configuration?.bar(on: .monitor).revealOnHover)
-        #expect(selection.includes(BarDisplay(id: 2, isBuiltIn: false, isMain: false, notch: nil), uuid: nil, activeID: 1))
-        #expect(!selection.includes(BarDisplay(id: 3, isBuiltIn: false, isMain: false, notch: nil), uuid: nil, activeID: 1))
+        try fixture.write(#"{"bar":{"revealOnHover":"external"}}"#, to: fixture.directory.appending(path: "bar.json"))
+        var loader = ConfigurationLoader()
+        let config = try loader.load(fixture.url)
+        #expect(config.bar.revealOnHover == .groups(.external))
+        let pinned = try loader.load(fixture.url, context: ConfigurationContext(app: "com.apple.TV"))
+        #expect(pinned.bar.revealOnHover == .groups(.ids([])))
     }
 
     @Test func aSelectedMonitorKeepsItsSettingWhenDisplayNumbersChange() throws {
@@ -93,7 +119,5 @@ import Testing
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(BarSettings.self, from: Data(#"{"revealOnHover":true}"#.utf8))
         }
-        #expect(SettingsSearchResult.barPlacement.matches("hover"))
-        #expect(!savedThemeBarProperties.contains("revealOnHover"))
     }
 }

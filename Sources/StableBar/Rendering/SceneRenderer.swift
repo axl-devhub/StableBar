@@ -65,6 +65,8 @@ enum SceneRenderer {
                                        replay: scene.mixer?.replay.map { ($0.app, $0.seconds, $0.elapsed) })
         QuickToggles.shared = quickToggles(scene.quickToggles)
         Autopilot.shared = Autopilot(sample: configuration.autopilot)
+        AgentSessions.shared = AgentSessions(sample: scene.agents.enumerated().map { agentSession($1, id: $0) }, configuration: configuration.agents)
+        AgentSessions.shared.expanded = Set(scene.agents.indices.filter { scene.agents[$0].expanded }.map(String.init))
         DockedApps.shared = DockedApps(sample: configuration.widgets, open: Set(scene.dock?.open ?? []), revealed: Set(scene.dock?.revealed ?? []),
                                        revealing: Set(scene.dock?.revealing ?? []))
         DockStation.shared = DockStation(sampleDragging: scene.dock?.dragging ?? false, hovered: scene.dock?.hovered,
@@ -496,18 +498,21 @@ enum SceneRenderer {
         case .palette:
             let palette = CommandPalette()
             let sample = scene.palette ?? SceneFile.Palette()
+            let clockCount = sample.clocks ? CommandPalette.clockPlaces(at: DocsImages.date).count : 0
             palette.showSample(sample.commands.enumerated().map { index, command in
                 PaletteCommand(id: "scene:\(index)", title: command.title, kind: command.kind, path: command.path, subtitle: command.subtitle,
-                               shortcut: command.shortcut, symbol: command.symbol, isEnabled: command.enabled)
+                               shortcut: command.shortcut, symbol: command.symbol, isEnabled: command.enabled, isOn: command.on)
             }, query: sample.query, look: PaletteLook(store.configuration, on: ScreenKind(Self.display),
-                                                       mode: store.barPresentation.modePresentation(on: ScreenKind(Self.display))))
+                                                       mode: store.barPresentation.modePresentation(on: ScreenKind(Self.display))),
+                               clocks: clockCount)
             // The palette wears the theme's own light or dark, as its panel does on screen; the wallpaper stays the scene's.
             let paletteScheme = palette.look.appearance?.colorScheme ?? (dark ? .dark : .light)
-            try await OffscreenSnapshot.write(CommandPaletteView(palette: palette, focusOnAppear: false, insetsForMotion: false)
+            try await OffscreenSnapshot.write(CommandPaletteView(palette: palette, focusOnAppear: false, insetsForMotion: false,
+                                                                 fixedClockDate: DocsImages.date)
                                                 .environment(\.colorScheme, paletteScheme)
                                                 .padding(24).background { backdrop(wallpaper, dark: dark) },
                                               size: NSSize(width: CGFloat(scene.width ?? CommandPalettePanel.size.width + 48),
-                                                           height: CGFloat(scene.height ?? CommandPalettePanel.size.height + 48)),
+                                                           height: CGFloat(scene.height ?? palette.cardHeight + 48)),
                                               dark: dark, to: url)
         case .dropZone, .shelf, .shelfTab:
             try await drawDropZone(scene, configuration: configuration.dropZone, wallpaper: wallpaper, dark: dark, to: url)
@@ -890,6 +895,22 @@ enum SceneRenderer {
     }
 
     /// The Quick toggles showing the scene's sample, or none of the toggles without one, so a scene never reads the Mac.
+    private static func agentSession(_ sample: SceneFile.Agent, id: Int) -> AgentSession {
+        var machine = AgentSessionMachine()
+        var events = [AgentSessionMachine.Event.prompted] + Array(repeating: .subagentStarted, count: sample.subagents)
+        if sample.done { events.append(.stopped) }
+        if let error = sample.error { events.append(.failed(error)) }
+        events += sample.asks.map { .asked(AgentApproval(id: UUID(), call: AgentToolCall(name: $0.tool, input: $0.input), rules: $0.always ?? [], asked: .now)) }
+        for event in events { _ = machine.handle(event) }
+        return AgentSession(id: String(id), agent: sample.agent.name, project: sample.project, branch: sample.branch, cwd: "/Users/you/\(sample.project)",
+                            task: sample.task, reply: sample.reply, machine: machine,
+                            since: DocsImages.date.addingTimeInterval(Double(-sample.minutes * 60)),
+                            host: sample.window.map { AgentHost(pid: 0, bundleID: "com.apple.Terminal", name: "Terminal", windowID: $0) },
+                            subthreads: sample.threads.enumerated().map { index, thread in
+                                AgentSubthread(id: String(index), title: thread.title, status: thread.error ? .failed : thread.done ? .done : .working)
+                            })
+    }
+
     private static func quickToggles(_ sample: SceneFile.QuickToggles?) -> QuickToggles {
         var keepAwake = KeepAwakeState()
         if let minutes = sample?.keepAwakeMinutes {
