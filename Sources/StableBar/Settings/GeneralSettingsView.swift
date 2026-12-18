@@ -167,7 +167,8 @@ struct GeneralSettingsView: View {
 
     private func checkManagerGap() async {
         guard let configuration = store.configuration else { return }
-        managerGap = await store.windowClearance.checkManagerGap(configuration)
+        let gap = await store.windowClearance.checkManagerGap(configuration)
+        if !Task.isCancelled { managerGap = gap }
     }
 
     private func row<Label: View, Control: View>(@ViewBuilder label: () -> Label, @ViewBuilder control: () -> Control) -> some View {
