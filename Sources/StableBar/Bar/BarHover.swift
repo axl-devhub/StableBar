@@ -28,9 +28,11 @@ final class BarHover: NSObject {
         // it opens in other apps. A listening tap doesn't, but without permission to listen it sees no events.
         if CGPreflightListenEventAccess() {
             tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: Self.movement,
-                callback: { _, _, event, context in
+                callback: { _, type, event, context in
                     MainActor.assumeIsolated {
-                        Unmanaged<BarHover>.fromOpaque(context!).takeUnretainedValue().send(.moved(NSEvent.mouseLocation))
+                        let hover = Unmanaged<BarHover>.fromOpaque(context!).takeUnretainedValue()
+                        if type == .tapDisabledByTimeout, let tap = hover.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                        hover.send(.moved(NSEvent.mouseLocation))
                     }
                     return Unmanaged.passUnretained(event)
                 }, userInfo: Unmanaged.passUnretained(self).toOpaque())
