@@ -6,8 +6,11 @@ final class BarHover: NSObject {
     private var machine: BarHoverStateMachine
     private let fade = Spring(0, role: .close, fades: true)
     private var timer: Timer?
+    private var tap: CFMachPort?
     private var localMonitor: Any?
     private var globalMonitor: Any?
+    private static let movement: CGEventMask = 1 << CGEventType.mouseMoved.rawValue | 1 << CGEventType.leftMouseDragged.rawValue
+        | 1 << CGEventType.leftMouseUp.rawValue
     var isOnActiveSpace: Bool { panel?.isOnActiveSpace == true }
 
     init(panel: BarPanel, target: BarHoverStateMachine.Target) {
@@ -21,13 +24,26 @@ final class BarHover: NSObject {
         }
         panel.ignoresMouseEvents = true
         fade.jump(0)
-        let movement: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: movement) { [weak self] event in
-            MainActor.assumeIsolated { self?.send(.moved(NSEvent.mouseLocation)) }
-            return event
+        // While StableBar has a global mouse-moved monitor, open menus stop following the pointer, its own and those
+        // it opens in other apps. A listening tap doesn't, but without permission to listen it sees no events.
+        if CGPreflightListenEventAccess() {
+            tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: Self.movement,
+                callback: { _, _, event, context in
+                    MainActor.assumeIsolated {
+                        Unmanaged<BarHover>.fromOpaque(context!).takeUnretainedValue().send(.moved(NSEvent.mouseLocation))
+                    }
+                    return Unmanaged.passUnretained(event)
+                }, userInfo: Unmanaged.passUnretained(self).toOpaque())
         }
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: movement) { [weak self] _ in
-            MainActor.assumeIsolated { self?.send(.moved(NSEvent.mouseLocation)) }
+        if let tap {
+            CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+        } else {
+            localMonitor = NSEvent.addLocalMonitorForEvents(matching: NSEvent.EventTypeMask(rawValue: Self.movement)) { [weak self] event in
+                MainActor.assumeIsolated { self?.send(.moved(NSEvent.mouseLocation)) }
+                return event
+            }
+            watchOtherApps()
         }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(menuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
@@ -41,6 +57,7 @@ final class BarHover: NSObject {
 
     func stop() {
         timer?.invalidate()
+        if let tap { CFMachPortInvalidate(tap) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         NotificationCenter.default.removeObserver(self)
@@ -50,9 +67,20 @@ final class BarHover: NSObject {
 
     @objc private func menuOpened() {
         if let panel, !panel.ignoresMouseEvents, panel.frame.contains(NSEvent.mouseLocation) { hold(.menu, true) }
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        globalMonitor = nil
     }
 
-    @objc private func menuClosed() { hold(.menu, false) }
+    @objc private func menuClosed() {
+        if tap == nil, globalMonitor == nil { watchOtherApps() }
+        hold(.menu, false)
+    }
+
+    private func watchOtherApps() {
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: NSEvent.EventTypeMask(rawValue: Self.movement)) { [weak self] _ in
+            MainActor.assumeIsolated { self?.send(.moved(NSEvent.mouseLocation)) }
+        }
+    }
 
     func hold(_ reason: BarHoverStateMachine.Hold, _ active: Bool) {
         send(.hold(reason, active, at: NSEvent.mouseLocation))

@@ -90,7 +90,7 @@ struct MenuBarHover {
 }
 
 @MainActor
-final class MenuBarDelay: NSObject {
+final class MenuBarDelay {
     private var hover = MenuBarHover(milliseconds: 0, menuBars: [])
     private var pushBars: [Int: BarHover] = [:]
     private var tap: CFMachPort?
@@ -108,9 +108,6 @@ final class MenuBarDelay: NSObject {
         }
         guard milliseconds > 0 || needsPush else { stop(); return }
         if permissionTimer == nil {
-            let center = NotificationCenter.default
-            center.addObserver(self, selector: #selector(menuTrackingChanged), name: NSMenu.didBeginTrackingNotification, object: nil)
-            center.addObserver(self, selector: #selector(menuTrackingChanged), name: NSMenu.didEndTrackingNotification, object: nil)
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshAccess() }
             }
@@ -119,13 +116,6 @@ final class MenuBarDelay: NSObject {
             RunLoop.main.add(timer, forMode: .common)
         }
         refreshAccess()
-    }
-
-    @objc private func menuTrackingChanged(_ notification: Notification) {
-        guard let tap else { return }
-        let tracking = notification.name == NSMenu.didBeginTrackingNotification
-        if tracking { cancelReveal() }
-        CGEvent.tapEnable(tap: tap, enable: !tracking)
     }
 
     private func refreshAccess() {
@@ -197,7 +187,6 @@ final class MenuBarDelay: NSObject {
     }
 
     func stop() {
-        NotificationCenter.default.removeObserver(self)
         permissionTimer?.invalidate()
         permissionTimer = nil
         removeTap()
