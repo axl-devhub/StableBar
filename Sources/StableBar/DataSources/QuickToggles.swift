@@ -23,6 +23,8 @@ final class QuickToggles {
     /// Each toggle's state. A toggle this Mac can't change is missing, and its tile hides.
     private(set) var states: [QuickTile: Bool] = [:]
     let displays: DisplayControls
+    // A newly opened panel can overlap one that is fading out.
+    @ObservationIgnored private var hdrPanels = 0
     /// Night Shift's warmth, from 0 to 1; nil on a Mac without Night Shift.
     private(set) var nightShiftStrength: Double?
     /// The interface macOS sends traffic through and its address, the public address once asked for, and the last speed
@@ -109,6 +111,7 @@ final class QuickToggles {
         guard acts else { return }
         error = nil
         readEjectable()
+        if includeHDR { hdrPanels += 1 }
         displays.read(includeHDR: includeHDR)
         // A display plugged in or out, or given another resolution elsewhere.
         let observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
@@ -117,7 +120,10 @@ final class QuickToggles {
         }
         defer {
             NotificationCenter.default.removeObserver(observer)
-            if includeHDR { displays.clearHDR() }
+            if includeHDR {
+                hdrPanels -= 1
+                if hdrPanels == 0 { displays.clearHDR() }
+            }
         }
         while !Task.isCancelled {
             read()
