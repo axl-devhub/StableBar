@@ -105,17 +105,20 @@ final class QuickToggles {
 
     /// Reads every toggle now and each second after, until the panel closes and cancels it: macOS posts nothing when
     /// most of them change.
-    func follow(includeBluetooth: Bool = false) async {
+    func follow(includeBluetooth: Bool = false, includeHDR: Bool = false) async {
         guard acts else { return }
         error = nil
         readEjectable()
-        displays.read()
+        displays.read(includeHDR: includeHDR)
         // A display plugged in or out, or given another resolution elsewhere.
         let observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
                                                               queue: .main) { [displays] _ in
-            MainActor.assumeIsolated { displays.read() }
+            MainActor.assumeIsolated { displays.read(includeHDR: includeHDR) }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer {
+            NotificationCenter.default.removeObserver(observer)
+            if includeHDR { displays.clearHDR() }
+        }
         while !Task.isCancelled {
             read()
             displays.readBuiltIn()
@@ -258,6 +261,11 @@ final class QuickToggles {
 
     func setMode(_ mode: DisplayModeOption, of display: CGDirectDisplayID) {
         attempt { try displays.setMode(mode, of: display) }
+    }
+
+    func setHDR(_ on: Bool, of display: CGDirectDisplayID) {
+        guard acts, !running.contains(.brightness) else { return }
+        run(.brightness) { try await self.displays.setHDR(on, of: display) }
     }
 
     private func attempt(_ change: () throws -> Void) {
